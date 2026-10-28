@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>RX CDR ファームウェア説明書</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  :root { --ink:#1d2430; --sub:#5a6474; --line:#cfd6e0; --acc:#1f5fa8; --acc2:#e8f0fa; --warn:#a85a1f; --warnbg:#fbf1e6; }
+  body { font-family: "Noto Sans CJK JP", sans-serif; color: var(--ink); font-size: 9.6pt; line-height: 1.6; margin: 0; background:#fff; }
+  h1 { font-size: 20pt; margin: 0 0 2mm; color: var(--acc); }
+  h2 { font-size: 13pt; margin: 7mm 0 2.5mm; padding-bottom: 1mm; border-bottom: 2px solid var(--acc); break-after: avoid; }
+  h3 { font-size: 10.5pt; margin: 4mm 0 1.5mm; color: var(--acc); break-after: avoid; }
+  p { margin: 1.2mm 0; }
+  ul, ol { margin: 1mm 0; padding-left: 6mm; }
+  li { margin: 0.6mm 0; }
+  code, .mono { font-family: "Noto Sans Mono CJK SC", monospace; font-size: 8.8pt; }
+  code { background: #f1f3f6; padding: 0 1mm; border-radius: 2px; }
+  pre { font-family: "Noto Sans Mono CJK SC", monospace; font-size: 8.4pt; background: #f4f6f9; border: 1px solid var(--line); padding: 2.5mm 3mm; border-radius: 3px; line-height: 1.45; white-space: pre-wrap; break-inside: avoid; margin: 2mm 0; }
+  table { border-collapse: collapse; width: 100%; margin: 2mm 0; font-size: 8.9pt; break-inside: avoid; }
+  th, td { border: 1px solid var(--line); padding: 1mm 2mm; text-align: left; vertical-align: top; }
+  th { background: var(--acc2); font-weight: 700; }
+  .meta { color: var(--sub); font-size: 9pt; margin-bottom: 4mm; }
+  .box { border-left: 3px solid var(--acc); background: var(--acc2); padding: 2mm 3mm; margin: 2.5mm 0; break-inside: avoid; }
+  .warn { border-left: 3px solid var(--warn); background: var(--warnbg); padding: 2mm 3mm; margin: 2.5mm 0; break-inside: avoid; }
+  .fig { text-align: center; margin: 3mm 0; break-inside: avoid; }
+  .fig .cap { font-size: 8.5pt; color: var(--sub); margin-top: 1mm; }
+  .pb { break-before: page; }
+  .two { display: flex; gap: 5mm; }
+  .two > div { flex: 1; }
+  .pass { color: #1a7a3a; font-weight: 700; }
+  svg text { font-family: "Noto Sans CJK JP", sans-serif; }
+</style>
+</head>
+<body>
+
+<h1>RX CDR ファームウェア説明書</h1>
+<div class="meta">Nexys Video (XC7A200T-1SBG484C) + HiTech FMC SMA モジュール ／ 660 Mbps GTP 受信・CDR 試験用 ／ 2026-10-08(2026-10-23 改訂:GT Wizard の PLL0 リセット未接続を修正 ／ 2026-10-26 改訂:Wizard の不具合を設定で回避(TX 有効・DRP 50 MHz)、64b66b ブロックロック、デスクランブラとデスクランブル済みバイトの ILA 観測を追加)<br>
+プロジェクト: <code>firmware/RX_CDR/RX_CDR</code> ／ Vivado 2025.1</div>
+
+<h2>1. 概要</h2>
+<p>自作ASICが出力する660 Mbpsのシリアルデータ(64b66b スクランブル)を、Artix-7のGTPトランシーバで受信してクロック・データ・リカバリ(CDR)を行うための試験用ファームウェアです。「まずデータを正しく取得できるか」を確認することが目的です。66 bit 境界は 64b66b のシンクヘッダを使ったブロックロックで自動的に合わせます(VIO からの手動スリップも残しています)。</p>
+<table>
+  <tr><th style="width:28%">機能</th><th>実装</th></tr>
+  <tr><td>CDR</td><td>GTPE2_CHANNEL_X0Y7(FMC DP0_M2C)。LPMモード、ライン速度 660 Mbps</td></tr>
+  <tr><td>シリアル→パラレル</td><td>GTPで20 bitに変換し、ギアボックスで66 bitに変換(33ワード → 10フレーム)</td></tr>
+  <tr><td>66 bit 境界検出</td><td>64b66b ブロックロック(IEEE 802.3 Cl.49 方式)。不正ヘッダごとに自動で 1 bit スリップ</td></tr>
+  <tr><td>デスクランブル</td><td>自己同期型 1+x<sup>39</sup>+x<sup>58</sup>。ブロックロック後に 64 bit ペイロードをデスクランブルし、8 bit × 8 個に分割(MSB ファースト)</td></tr>
+  <tr><td>データ観測</td><td>ILA(66 bitワード、valid、生の20 bit、ヘッダ判定、デスクランブル済み 8 bit × 8、valid、ヘッダ)。RXUSRCLK 33 MHzで取得</td></tr>
+  <tr><td>復元クロック出力</td><td>RXUSRCLK 33 MHz → MMCM(×30 ÷99)→ 10 MHz を Pmod JA1 へ出力</td></tr>
+  <tr><td>状態監視・操作</td><td>VIO(PLLロック、リセット完了、ブロックロック、受信クロック周波数、ヘッダ異常数 / 手動スリップ、極性反転、ソフトリセット)、LED</td></tr>
+</table>
+
+<h2>2. システム構成</h2>
+<div class="fig">
+<svg width="680" height="330" viewBox="0 0 680 330" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1d2430"/></marker></defs>
+  <style>.b{fill:#e8f0fa;stroke:#1f5fa8;stroke-width:1.3}.e{fill:#f4f6f9;stroke:#8a94a4;stroke-width:1;stroke-dasharray:4 3}.t{font-size:11px;fill:#1d2430}.s{font-size:9px;fill:#5a6474}.l{stroke:#1d2430;stroke-width:1.2;fill:none;marker-end:url(#ar)}</style>
+  <!-- external -->
+  <rect class="e" x="5" y="40" width="110" height="46" rx="4"/><text class="t" x="60" y="60" text-anchor="middle">自作ASIC</text><text class="s" x="60" y="76" text-anchor="middle">660 Mbps 64b66b</text>
+  <rect class="e" x="5" y="150" width="110" height="46" rx="4"/><text class="t" x="60" y="170" text-anchor="middle">ファンクションGen.</text><text class="s" x="60" y="186" text-anchor="middle">105.6 MHz 矩形波</text>
+  <!-- FPGA boundary -->
+  <rect x="140" y="8" width="535" height="315" rx="6" fill="none" stroke="#1f5fa8" stroke-width="1" stroke-dasharray="6 4"/>
+  <text class="s" x="148" y="22">XC7A200T (Nexys Video)  ／ FMC 経由</text>
+  <!-- GTP -->
+  <rect class="b" x="160" y="35" width="135" height="175" rx="4"/>
+  <text class="t" x="227" y="54" text-anchor="middle" font-weight="700">gtp_rx (Wizard)</text>
+  <text class="s" x="170" y="74">GTPE2_COMMON X0Y1</text>
+  <text class="s" x="170" y="88">  PLL0 2.64 GHz</text>
+  <text class="s" x="170" y="106">GTPE2_CHANNEL X0Y7</text>
+  <text class="s" x="170" y="120">  CDR / LPM / 極性反転</text>
+  <text class="s" x="170" y="134">  RXOUT_DIV=8, 20bit</text>
+  <text class="s" x="170" y="152">RXOUTCLK(復元) → BUFG</text>
+  <text class="s" x="170" y="166">  = RXUSRCLK 33 MHz</text>
+  <text class="s" x="170" y="184">RX/TX リセットFSM</text>
+  <text class="s" x="170" y="198">  sysclk_in 50 MHz</text>
+  <path class="l" d="M160,118 H120"/><text class="s" x="155" y="112" text-anchor="end">DP0_C2M (TX 未使用)</text>
+  <path class="l" d="M115,63 H160"/><text class="s" x="118" y="58">DP0_M2C</text>
+  <path class="l" d="M115,173 H160"/><text class="s" x="118" y="168">GBTCLK0</text>
+  <!-- gearbox -->
+  <rect class="b" x="335" y="40" width="120" height="50" rx="4"/><text class="t" x="395" y="61" text-anchor="middle">gearbox_20to66</text><text class="s" x="395" y="78" text-anchor="middle">20 → 66 bit + slip</text>
+  <path class="l" d="M295,65 H335"/><text class="s" x="300" y="60">20bit</text>
+  <!-- header monitor -->
+  <rect class="b" x="495" y="40" width="165" height="50" rx="4"/><text class="t" x="577" y="61" text-anchor="middle">ヘッダ監視</text><text class="s" x="577" y="78" text-anchor="middle">hdr_bad_per1024</text>
+  <path class="l" d="M455,65 H495"/><text class="s" x="460" y="60">66bit</text>
+  <!-- block lock -->
+  <rect class="b" x="345" y="112" width="85" height="42" rx="4"/><text class="t" x="387" y="130" text-anchor="middle">block_lock_66</text><text class="s" x="387" y="145" text-anchor="middle">自動 slip</text>
+  <path class="l" d="M405,90 V112"/>
+  <path class="l" d="M370,112 V90"/>
+  <!-- ILA -->
+  <rect class="b" x="495" y="110" width="165" height="40" rx="4"/><text class="t" x="577" y="134" text-anchor="middle">ILA (ila_rx) 33 MHz</text>
+  <path class="l" d="M440,90 V130 H495"/>
+  <!-- descrambler -->
+  <rect class="b" x="495" y="165" width="165" height="40" rx="4"/><text class="t" x="577" y="182" text-anchor="middle">descrambler_64</text><text class="s" x="577" y="197" text-anchor="middle">1+x³⁹+x⁵⁸ → 8 bit × 8</text>
+  <path class="l" d="M470,130 V185 H495"/>
+  <path class="l" d="M600,165 V150"/>
+  <!-- freq counter -->
+  <rect class="b" x="335" y="170" width="120" height="40" rx="4"/><text class="t" x="395" y="188" text-anchor="middle">周波数カウンタ</text><text class="s" x="395" y="202" text-anchor="middle">1 s ゲート</text>
+  <path class="l" d="M295,160 H315 V190 H335"/>
+  <!-- MMCM -->
+  <rect class="b" x="335" y="235" width="120" height="46" rx="4"/><text class="t" x="395" y="255" text-anchor="middle">MMCM</text><text class="s" x="395" y="271" text-anchor="middle">33 MHz ×30 ÷99</text>
+  <path class="l" d="M315,190 V258 H335"/>
+  <rect class="b" x="495" y="240" width="70" height="36" rx="4"/><text class="t" x="530" y="262" text-anchor="middle">ODDR</text>
+  <path class="l" d="M455,258 H495"/><text class="s" x="460" y="252">10 MHz</text>
+  <path class="l" d="M565,258 H690"/><text class="s" x="595" y="252">Pmod JA1</text>
+  <!-- VIO -->
+  <rect class="b" x="160" y="235" width="135" height="70" rx="4"/><text class="t" x="227" y="255" text-anchor="middle">VIO (vio_ctrl)</text><text class="s" x="227" y="271" text-anchor="middle">sysclk 100 MHz</text><text class="s" x="227" y="286" text-anchor="middle">手動 slip / polarity / reset</text>
+  <path class="l" d="M227,235 V210"/>
+  <path class="l" d="M295,250 H305 V100 H342 V90"/>
+  <rect class="b" x="495" y="290" width="165" height="26" rx="4"/><text class="t" x="577" y="307" text-anchor="middle">LED[7:0]</text>
+</svg>
+<div class="cap">図1 ブロック図(実線:データ・クロック、破線枠:FPGA外部)</div>
+</div>
+
+<h3>2.1 ファイル構成</h3>
+<table>
+  <tr><th style="width:36%">ファイル</th><th>内容</th></tr>
+  <tr><td><code>src/rx_cdr_top.v</code></td><td>トップ。GTP、50 MHz 生成 MMCM、ギアボックス、ブロックロック、デスクランブラ、ヘッダ監視、周波数カウンタ、MMCM/ODDR、ILA/VIO、LED。パラメータ <code>DSC_SCR_ORDER</code></td></tr>
+  <tr><td><code>src/gearbox_20to66.v</code></td><td>20 bit → 66 bit ギアボックス(スリップ付き)</td></tr>
+  <tr><td><code>src/block_lock_66.v</code></td><td>64b66b ブロックロック(自動スリップ、5.2 節)</td></tr>
+  <tr><td><code>src/descrambler_64.v</code></td><td>64b66b ペイロードのデスクランブラ(1+x<sup>39</sup>+x<sup>58</sup>、5.3 節)</td></tr>
+  <tr><td><code>constrs/rx_cdr.xdc</code></td><td>ピン配置、クロック、GTP LOC、非同期クロックグループ</td></tr>
+  <tr><td><code>constrs/debug.xdc</code></td><td>dbg_hub を sysclk に接続(実装時のみ)</td></tr>
+  <tr><td><code>ip/gtp_rx</code>, <code>ip/ila_rx</code>, <code>ip/vio_ctrl</code></td><td>GT Wizard、ILA、VIO の各IP</td></tr>
+  <tr><td><code>ip/gtp_rx/</code> の生成ファイル</td><td><b>無修正</b>。Wizard の不具合は IP の設定(TX 有効・DRP 50 MHz)で回避(4章参照)</td></tr>
+  <tr><td><code>vivado/rx_cdr.xpr</code></td><td>Vivadoプロジェクト。<code>impl_1/rx_cdr_top.bit</code> と <code>.ltx</code> が生成済み</td></tr>
+  <tr><td><code>sim/</code></td><td>テストベンチ、GTP振る舞いモデル、実行スクリプト(第8章)</td></tr>
+</table>
+
+<h2>3. クロックと周波数計画</h2>
+<p>refclk 105.6 MHz からライン速度 660 Mbps をちょうど作れる組み合わせを選んでいます。</p>
+<pre>PLL0 VCO   = 105.6 MHz × N1(5) × N2(5) / M(1) = 2640 MHz
+ライン速度 = 2 × 2640 MHz / RXOUT_DIV(8)       = 660 Mbps   (UI = 1.515 ns)
+RXUSRCLK   = 660 Mbps / 20 bit                  = 33 MHz
+66bitワード = 660 Mbps / 66 bit                  = 10 MHz(平均。33クロック中10回 valid)
+10 MHz出力 = 33 MHz × 30 / 99  (MMCM VCO 990 MHz)</pre>
+<table>
+  <tr><th>クロック</th><th>周波数</th><th>源</th><th>用途</th></tr>
+  <tr><td>sysclk</td><td>100 MHz</td><td>ボード発振器(R4)</td><td>VIO、dbg_hub、1 sゲート、clk50 の元</td></tr>
+  <tr><td>clk50</td><td>50 MHz</td><td>MMCM(sysclk ×10 ÷20)</td><td>GTP の <code>sysclk_in</code>(GT リセットFSM、DRPCLK、PLL ロック検出)</td></tr>
+  <tr><td>gtrefclk</td><td>105.6 MHz</td><td>FG → GBTCLK0_M2C(F10/E10)</td><td>GTP PLL0 リファレンス</td></tr>
+  <tr><td>RXUSRCLK/2</td><td>33 MHz</td><td>GTP RXOUTCLK(<b>復元クロック</b>、RXOUTCLKSEL=PMA)</td><td>ギアボックス、ILA、ヘッダ監視</td></tr>
+  <tr><td>clk10</td><td>10 MHz</td><td>MMCM(RXUSRCLKから生成)</td><td>Pmod JA1 出力</td></tr>
+</table>
+<div class="box">RXUSRCLK には refclk ではなく CDR で復元したクロック(PMAの RXOUTCLK)を使っています。データ側の周波数が refclk とずれても、RXUSRCLK と 10 MHz出力はデータ側に追従します(シミュレーションで +200 ppm 時の追従を確認済み)。CDR が追従できる周波数差の目安は ±200 ppm 程度なので、ASIC と FG は同期させて使うのが安全です。</div>
+
+<h2>4. GTP の設定</h2>
+<table>
+  <tr><th style="width:32%">項目</th><th>設定</th></tr>
+  <tr><td>使用チャネル</td><td>GTPE2_CHANNEL_X0Y7 / GTPE2_COMMON_X0Y1(Wizard 上は gt3、REFCLK1_Q0)</td></tr>
+  <tr><td>RX データ幅</td><td>20 bit(内部 20 bit、エンコードなし)。RXDATA[0] が最初に受信したビット</td></tr>
+  <tr><td>イコライザ</td><td>LPM</td></tr>
+  <tr><td>終端</td><td>Programmable 800 mV(AC カップル入力向け)</td></tr>
+  <tr><td>RX バッファ</td><td>使用(RXUSRCLK = RXOUTCLK なので位相差は吸収される)</td></tr>
+  <tr><td>カンマ検出・8b10b</td><td>なし(64b66b はファブリック側で扱う)</td></tr>
+  <tr><td>極性</td><td>RXPOLARITY を VIO から制御(P/N 入れ替え配線の救済)</td></tr>
+  <tr><td>TX</td><td><b>有効</b>(使用しない。データ 0 固定、FMC DP0_C2M に出力)。不具合回避のため(下記)</td></tr>
+  <tr><td>DRP/System clock</td><td><b>50 MHz</b>(<code>STABLE_CLOCK_PERIOD = 20</code>)。sysclk から MMCM で作った clk50 を <code>sysclk_in</code> に入れる</td></tr>
+  <tr><td>Shared Logic</td><td>コアに含める(GTPE2_COMMON はコア内)</td></tr>
+  <tr><td>リセット</td><td>Wizard の TX/RX リセットFSM。<code>soft_reset_tx_in</code> と <code>soft_reset_rx_in</code> に同じ信号(CPU_RESET ボタン or VIO soft_reset or clk50 MMCM 未ロック)を入れる。TX を有効にすると PLL0 のリセットは TX 側 FSM が出すため。<code>dont_reset_on_data_error=1</code></td></tr>
+</table>
+<div class="warn"><b>GT Wizard(7 Series Transceivers Wizard v3.6)の不具合と回避(2026-10-26):</b> 次の 2 つの不具合があり、どちらも <b>LD0 点灯・LD1 消灯</b>(RX リセットFSM が完了しない)の原因になっていました。2026-10-23 までは生成ファイルを手修正していましたが、IP を作り直すと修正が消えるため、IP の設定で回避する方法に切り替えました。生成ファイルは無修正です。
+<table>
+  <tr><th style="width:22%">不具合</th><th>内容</th><th style="width:24%">回避(IP の設定)</th></tr>
+  <tr><td>① PLL0RESET 未接続</td><td>TX 無効(RX のみ)の設定では、<code>gtp_rx_support.v</code> の <code>gt0_pll0reset_t</code> が宣言だけで駆動されず、<code>PLL0RESET = 0</code> 固定になる。FSM は PLL0 をリセットして <code>pll0lock</code> が Low に落ちるのを待つため、<code>ASSERT_ALL_RESETS</code> で止まる。合成ログに <code>[Synth 8-3848] Net gt0_pll0reset_t ... does not have driver</code> が出る</td><td>TX を有効にする(<code>gt0_val_no_tx = false</code>)。TX 有効時は正しく配線が生成される</td></tr>
+  <tr><td>② CLOG2 の範囲不足</td><td>startup FSM の <code>CLOG2</code> マクロは 524288 までしか扱えない。DRP/System clock 100 MHz(周期 10 ns)ではタイムアウト値 650000 が範囲を超え、カウンタが 3 bit になり、合成で <code>rx_fsm_reset_done</code> が GND 固定になる。約 77 MHz 以上で起きる</td><td>DRP/System clock を 50 MHz にする(タイムアウト値 325000)</td></tr>
+</table>
+IP を作り直したり設定を変えたりしたときは、実装後のネットリストで次の 2 点を確認してください。IP キャッシュは古い合成結果を再利用しないよう、無効のままにしています(<code>config_ip_cache -disable_cache</code>)。
+<pre>get_nets -of [get_pins -hier -filter {REF_PIN_NAME == PLL0RESET}]   ;# GND_* なら①が再発
+get_nets -of [get_pins gtp_rx_i/gt0_rx_fsm_reset_done_out]           ;# GND_* なら②が再発</pre>
+詳しい説明は <code>records/2026-10-26/PLL0RESET_wiring_bug_explained.pptx</code>(①)と <code>records/2026-10-23/GT_reset_timer_bug_explained.pptx</code>(②)を参照してください。</div>
+<div class="warn"><b>refclk のシングルエンド入力について:</b> Nexys Video 側に 0.1 µF の AC カップリングがあり、GTP 内部で終端とバイアスがかかるため、FMC モジュールの P 側 SMA に FG を接続し、N 側 SMA を 50 Ω で終端すれば実用上は動作します(AMD 公式のサポート外)。エッジの急峻な矩形波を使い、振幅は 250 mVpp 以上を目安にしてください。確実を期すなら差動入力かバランを使用します。バランを使う場合も、ボード上に AC カップリングがあるので外付けのコンデンサは不要です。FG の出力負荷設定は 50 Ω にし、DC オフセットは 0 にしてください。</div>
+
+<h2>5. ファブリック側ロジック</h2>
+<h3>5.1 ギアボックス(gearbox_20to66.v)</h3>
+<p>RXUSRCLK ごとに 20 bit を 128 bit バッファの末尾に追加し、溜まったビット数(cnt)が 66 以上になったら下位 66 bit を出力して <code>dout_valid</code> を 1 クロック立てます。33 クロックで 660 bit = 66 bit × 10 ワードとなり、余りなく回ります。</p>
+<pre>merged  = buffer | (din << cnt)              // 新しい 20bit を後ろに追加
+merged2 = slip ? (merged >> 1) : merged       // slip: 先頭 1bit を捨てる
+cnt2    = cnt + 20 - (slip ? 1 : 0)
+if (cnt2 >= 66) { dout = merged2[65:0]; valid = 1; buffer = merged2 >> 66; cnt = cnt2 - 66; }
+else            { buffer = merged2; cnt = cnt2; }</pre>
+<ul>
+  <li><b>ビット順:</b> <code>dout[0]</code> が時間的に最初のビット。64b66b のシンクヘッダは <code>dout[1:0]</code>、ペイロードは <code>dout[65:2]</code>(スクランブルされたまま)。</li>
+  <li><b>スリップ:</b> 1 パルスで 1 bit ずらす。境界は 66 通りなので、最大 65 回のスリップで必ず合う。入力は「ブロックロックの自動スリップ OR VIO の手動スリップ」。</li>
+</ul>
+
+<h3>5.2 ブロックロック(block_lock_66.v)</h3>
+<p>IEEE 802.3 Cl.49(10GBASE-R)と同じ考え方で、シンクヘッダを使って 66 bit 境界を自動で合わせます。ヘッダが <code>01</code> か <code>10</code>(<code>hdr[0] ^ hdr[1]</code>)なら正常とみなします。極性が反転していても(01 と 10 が入れ替わるだけなので)ロックできます。</p>
+<pre>UNLOCKED: 有効ワードごとにヘッダを判定
+          不正 → ギアボックスへ slip を 1 パルス、連続正常数を 0 に、次の 1 ワードは判定しない
+          正常 → 連続正常数 +1。LOCK_CNT(64)回連続で LOCKED へ
+LOCKED:   WIN_CNT(64)ワードごとに不正ヘッダを数える
+          1 窓で BAD_MAX(16)個に達したら UNLOCKED へ(たまのビット誤りでは外れない)</pre>
+<ul>
+  <li><b>出力:</b> <code>block_lock</code> → LD5、VIO <code>probe_in0[6]</code>。</li>
+  <li><b>ロックまでの時間:</b> 境界がずれていると約半分のヘッダが不正なので、1 位置あたり平均 2 ワード程度で次へ進む。シミュレーションでは 53 回の自動スリップ、RX リセット完了から約 22 µs でロック。</li>
+  <li><b>誤ロック:</b> ペイロードはスクランブルされているので、誤った境界で 64 回連続正常になる確率は約 2<sup>−64</sup>。</li>
+  <li><b>手動スリップとの関係:</b> VIO の slip は残している。ロック中に押すと境界がずれ、不正ヘッダが増えてロックが外れたあと、自動で合わせ直す。</li>
+  <li>しきい値は <code>LOCK_CNT</code> / <code>WIN_CNT</code> / <code>BAD_MAX</code> パラメータで変更できる。</li>
+</ul>
+
+<h3>5.3 デスクランブラ(descrambler_64.v)</h3>
+<p>ブロックロック後の 64 bit ペイロード(<code>word66[65:2]</code>)を、自己同期型 1+x<sup>39</sup>+x<sup>58</sup>(IEEE 802.3 Cl.49 と同じ)でデスクランブルします。スクランブラはデータブロック・制御ブロックを区別せずペイロードに連続してかかるので、ヘッダの値によらず全ワードを処理します。</p>
+<pre>s[i] : スクランブラが処理した順に並べたペイロード(i = 0 が最初)
+d[i] = s[i] ^ s[i-39] ^ s[i-58]      // 前ワードの末尾 58 bit を履歴として保持し、1 クロックで 64 bit 計算
+dsc_byte0 = data[7:0] … dsc_byte7 = data[63:56]</pre>
+<ul>
+  <li><b>ビット順:</b> ASIC は 64 bit 全体を MSB ファーストで送る。<code>data[63]</code> が最初に受信したビットで、<code>dsc_byte7</code>(<code>data[63:56]</code>)が最初のバイト。<code>{dsc_byte7 … dsc_byte0}</code> が ASIC 側の 64 bit 値になる。</li>
+  <li><b>スクランブラの順番(パラメータ <code>DSC_SCR_ORDER</code>、トップのパラメータ):</b>
+    <table>
+      <tr><th style="width:14%">値</th><th>ASIC のスクランブラ</th><th style="width:34%">FPGA 側の処理</th></tr>
+      <tr><td>0(既定)</td><td>送信の順番(bit63 から)にスクランブル(64b66b の標準)</td><td>受信の順番でデスクランブル</td></tr>
+      <tr><td>1</td><td>64 bit ワードを bit0 から順にスクランブルし、MSB から送信</td><td>ワードの bit0 から順にデスクランブル</td></tr>
+    </table>
+    ASIC の仕様が不明なので既定は 0。ILA の値がランダムに見える場合は、合成設定の Generics で <code>DSC_SCR_ORDER=1</code> を指定して作り直す。</li>
+  <li><b>出力のタイミング:</b> <code>block_lock = 0</code> の間は出力しない。ロック直後の 1 ワードは履歴を作るためだけに使い、2 ワード目から <code>dsc_valid</code> を出す(自己同期型なので以後は正しい値)。ロックが外れたら履歴をクリアする。</li>
+  <li><code>dsc_hdr</code> はデータと同じタイミングに遅らせたヘッダ(<code>word66[1:0]</code> のまま)。</li>
+</ul>
+
+<h3>5.4 ヘッダ監視</h3>
+<p>正しい 64b66b のシンクヘッダは <code>01</code> か <code>10</code> なので、<code>hdr_ok = dout[0] ^ dout[1]</code> で判定します。1024 ワードごとに不正ヘッダ数を数えて <code>hdr_bad_per1024</code> として VIO に出します(リセット直後は 1024)。</p>
+<ul>
+  <li>境界がずれているとき:スクランブルされたデータを見るので、ほぼ半分(約 512)が不正。</li>
+  <li>境界が合っているとき:<b>0</b>(LED4 点灯)。ビット誤りがあればその数だけ増える。</li>
+</ul>
+
+<h3>5.5 復元クロック周波数カウンタ</h3>
+<p>sysclk で作った 1 秒ゲートの間に RXUSRCLK を数え、<code>rx_freq_hz</code> として VIO に出します。期待値は <b>33,000,000</b>。データ周波数のずれ(ppm)をここで確認できます(1 Hz 分解能 ≒ 0.03 ppm)。</p>
+
+<h3>5.6 10 MHz クロック出力</h3>
+<p>MMCME2_BASE で 33 MHz × 30 = 990 MHz(VCO)を作り、÷99 で 10 MHz を得ます。ODDR(D1=1, D2=0)経由で Pmod JA1(AB22、LVCMOS33)へ出力します。MMCM は <code>rx_fsm_reset_done</code> が立つまでリセット、ODDR は MMCM ロックまでリセットされるので、未ロック時の出力は Low です。10 MHz は復元クロックに追従するため、データ側が +100 ppm なら出力も +100 ppm になります。</p>
+<div class="box">10 MHz を出すには refclk(105.6 MHz)が必須です。データ信号だけでは PLL0 がロックせず、出力は Low のままです。逆に、Wizard の RX リセットFSMは CDR のロックを確認せず一定時間(約 150 µs)待つだけなので、refclk があればデータが無くても(CDR が空回りした周波数で)10 MHz が出ます。<b>10 MHz が出ていることは CDR ロックの証明になりません。</b>ロックの確認には <code>rx_freq_hz</code> の安定と、LD5(<code>block_lock</code>)・LD4(<code>hdr_bad_per1024 = 0</code>)を使ってください。</div>
+
+<h2>6. ピン配置</h2>
+<table>
+  <tr><th>ポート</th><th>ピン</th><th>規格</th><th>接続先</th></tr>
+  <tr><td>rxp / rxn</td><td>D9 / C9</td><td>GTP RX</td><td>FMC DP0_M2C(MGTPRX3_216)</td></tr>
+  <tr><td>txp / txn</td><td>D7 / C7</td><td>GTP TX</td><td>FMC DP0_C2M(MGTPTX3_216)。未使用(データ 0 固定)。チャネル LOC から自動配置</td></tr>
+  <tr><td>refclk_p / refclk_n</td><td>F10 / E10</td><td>GTP REFCLK</td><td>FMC GBTCLK0_M2C(MGTREFCLK1_216)</td></tr>
+  <tr><td>sysclk</td><td>R4</td><td>LVCMOS33</td><td>100 MHz 発振器</td></tr>
+  <tr><td>cpu_resetn</td><td>G4</td><td>LVCMOS15</td><td>CPU_RESET ボタン(負論理)</td></tr>
+  <tr><td>clk10_out</td><td>AB22</td><td>LVCMOS33, FAST, 12 mA</td><td>Pmod JA1</td></tr>
+  <tr><td>led[7:0]</td><td>T14 T15 T16 U16 V15 W16 W15 Y13</td><td>LVCMOS25</td><td>LD0〜LD7</td></tr>
+</table>
+
+<h2>7. デバッグ機能と使い方</h2>
+<h3>7.1 LED</h3>
+<table>
+  <tr><th style="width:12%">LED</th><th style="width:30%">信号</th><th>意味</th></tr>
+  <tr><td>LD0</td><td>pll0lock</td><td>GTP PLL0 が refclk にロック</td></tr>
+  <tr><td>LD1</td><td>rx_fsm_reset_done</td><td>RX リセットシーケンス完了</td></tr>
+  <tr><td>LD2</td><td>rxresetdone</td><td>GTP の RXRESETDONE</td></tr>
+  <tr><td>LD3</td><td>mmcm_locked</td><td>10 MHz 用 MMCM ロック</td></tr>
+  <tr><td>LD4</td><td>hdr_bad_per1024 == 0</td><td>66 bit 境界が合い、直近 1024 ワードのヘッダがすべて正常</td></tr>
+  <tr><td>LD5</td><td>block_lock</td><td>64b66b ブロックロック成立(66 bit 境界が自動で合った)</td></tr>
+  <tr><td>LD6</td><td>RXUSRCLK ハートビート</td><td>約 1 Hz で点滅(復元クロックが動作)</td></tr>
+  <tr><td>LD7</td><td>sysclk ハートビート</td><td>約 0.75 Hz で点滅</td></tr>
+</table>
+
+<h3>7.2 VIO(vio_ctrl、sysclk ドメイン)</h3>
+<div class="two"><div>
+<table>
+  <tr><th colspan="2">入力(観測)</th></tr>
+  <tr><td>probe_in0[0]</td><td>pll0lock</td></tr>
+  <tr><td>probe_in0[1]</td><td>tx_fsm_reset_done(TX 有効化により有効)</td></tr>
+  <tr><td>probe_in0[2]</td><td>rx_fsm_reset_done</td></tr>
+  <tr><td>probe_in0[3]</td><td>rxresetdone</td></tr>
+  <tr><td>probe_in0[4]</td><td>mmcm_locked</td></tr>
+  <tr><td>probe_in0[5]</td><td>pll0refclklost</td></tr>
+  <tr><td>probe_in0[6]</td><td>block_lock</td></tr>
+  <tr><td>probe_in1[31:0]</td><td>rx_freq_hz</td></tr>
+  <tr><td>probe_in2[10:0]</td><td>hdr_bad_per1024</td></tr>
+</table></div><div>
+<table>
+  <tr><th colspan="2">出力(操作)</th></tr>
+  <tr><td>probe_out0</td><td>soft_reset(1 で TX/RX リセット。PLL0 もリセットされる)</td></tr>
+  <tr><td>probe_out1</td><td>rxpolarity(1 で P/N 反転)</td></tr>
+  <tr><td>probe_out2</td><td>手動 slip(0→1 の立ち上がりで 1 bit スリップ。通常は不要)</td></tr>
+</table></div></div>
+
+<h3>7.3 ILA(ila_rx、RXUSRCLK 33 MHz、深さ 4096)</h3>
+<table>
+  <tr><th>プローブ</th><th>幅</th><th>信号</th></tr>
+  <tr><td>probe0</td><td>66</td><td>word66(ギアボックス出力)</td></tr>
+  <tr><td>probe1</td><td>1</td><td>word66_valid</td></tr>
+  <tr><td>probe2</td><td>20</td><td>rxdata(GTP の生データ)</td></tr>
+  <tr><td>probe3</td><td>1</td><td>hdr_ok</td></tr>
+  <tr><td>probe4〜probe11</td><td>8 × 8</td><td>dsc_byte0〜dsc_byte7(デスクランブル済み。dsc_byte7 が最初に受信したバイト)</td></tr>
+  <tr><td>probe12</td><td>1</td><td>dsc_valid</td></tr>
+  <tr><td>probe13</td><td>2</td><td>dsc_hdr(dsc_byte と同じタイミングのヘッダ)</td></tr>
+</table>
+<p>ストレージ・クオリフィケーションが有効なので、条件に <code>probe1 == 1</code> を設定すると、valid のワードだけを 4096 個連続で記録できます。ヘッダは <code>probe0[1:0]</code>(波形画面で bit 0・1 を選んで New Virtual Bus にすると見やすい)。不正ヘッダの瞬間を取るには、トリガを <code>probe1 == 1 && probe3 == 0</code> にします。デスクランブル済みのデータを見るときは、条件を <code>probe12 == 1</code>(<code>dsc_valid</code>)にすると、デスクランブル済みワードだけを 4096 個連続で記録できます。記録幅は 155 bit(BRAM 約 18 個)です。</p>
+
+<h3>7.4 実機での確認手順</h3>
+<ol>
+  <li>FG を 105.6 MHz 矩形波に設定し、GBTCLK0_M2C に接続して<b>出力を ON にしてから</b> FPGA をコンフィグする。</li>
+  <li>Hardware Manager で <code>rx_cdr_top.bit</code> と <code>rx_cdr_top.ltx</code> を書き込む。</li>
+  <li>LD0〜LD3 の点灯と LD6 の点滅を確認する。LD1 が点かなければ CPU_RESET ボタンか VIO の soft_reset(1→0)でリセットし直す。リセットしても LD0 点灯・LD1 消灯のままなら、4章の Wizard 不具合が再発していないか(IP の設定、ネットリスト)を確認する。</li>
+  <li>VIO で <code>rx_freq_hz</code> が約 33,000,000 であることを確認する。</li>
+  <li>LD5(<code>block_lock</code>)が点灯することを確認する。境界は自動で合うので、スリップ操作は不要。続いて約 1 秒後に LD4(<code>hdr_bad_per1024 = 0</code>)が点灯する。</li>
+  <li>LD5 が点かない、または点いたり消えたりする場合は、信号品質(振幅、ケーブル、終端)や周波数差を疑う。LD5 は点くが LD4 が点かない(<code>hdr_bad_per1024</code> が小さい値で 0 にならない)場合は、ときどきビット誤りが起きている。ILA で不正ヘッダの値(00 か 11 か)と直前のビット列を確認する。</li>
+  <li>ILA で <code>word66</code> を取得し、ヘッダ <code>[1:0]</code> が 01 / 10 であることを確認する。</li>
+  <li>ILA の条件を <code>dsc_valid == 1</code> にして <code>dsc_byte7〜dsc_byte0</code> を取得し、ASIC が送っているデータ(期待するパターン)と一致することを確認する。値がランダムに見える場合は、スクランブラの順番が違う可能性があるので、<code>DSC_SCR_ORDER=1</code> で作り直して確認する(5.3 節)。</li>
+  <li>Pmod JA1 の 10 MHz をオシロスコープや周波数カウンタで確認する。</li>
+</ol>
+
+<h2>8. シミュレーション</h2>
+<p>Vivado の xsim でスタンドアロンに実行します。<code>sim/run_sim.sh</code> だけで全テストが走ります(数分程度)。</p>
+<pre>sim/run_sim.sh                 # 全テスト
+sim/run_sim.sh gearbox         # ギアボックス単体
+sim/run_sim.sh top 200 0 0     # システム試験(PPM=200, P/N 反転なし, SCR_ORDER=0)
+# VIVADO_BIN 環境変数で Vivado のパスを変更可(既定: /home/hamada/Vivado/2025.1/Vivado/bin)</pre>
+<table>
+  <tr><th style="width:30%">ファイル</th><th>内容</th></tr>
+  <tr><td><code>sim/tb_gearbox.v</code></td><td>ギアボックス単体試験。擬似乱数ストリームを入れ、スリップ 5 回を含めて全ビットを照合</td></tr>
+  <tr><td><code>sim/tb_rx_cdr_top.v</code></td><td>システム試験。擬似 ASIC 送信器(64b66b、カウンタを x<sup>58</sup>+x<sup>39</sup>+1 でスクランブル、ペイロードは MSB ファースト)→ rx_cdr_top。パラメータ PPM / SWAP_PN / SCR_ORDER(ASIC のスクランブラの順番。DUT の DSC_SCR_ORDER にも同じ値を渡す)</td></tr>
+  <tr><td><code>sim/gtp_rx_bfm.v</code></td><td>GTP Wizard コアと同じポートを持つ振る舞いモデル(理想 CDR + 20 bit デシリアライザ)。TX のポートは定数出力</td></tr>
+  <tr><td><code>sim/run_sim.sh</code></td><td>コンパイル・実行スクリプト(作業ディレクトリ <code>sim/work/</code>)</td></tr>
+</table>
+<h3>8.1 システム試験の流れ</h3>
+<ol>
+  <li>PLL ロックと <code>rx_fsm_reset_done</code> を待つ。</li>
+  <li>FPGA 内のブロックロックが自動スリップで境界を合わせ、<code>block_lock</code> が立つのを待つ(200 µs でタイムアウト)。</li>
+  <li>ロック後に 300 ワードをテストベンチ側でデスクランブルし、カウンタが 1 ずつ増えることを確認する。</li>
+  <li>FPGA 内の <code>hdr_bad_per1024</code> が 0 になることを確認する。</li>
+  <li>FPGA 内のデスクランブラ出力 <code>{dsc_byte7 … dsc_byte0}</code> が、<code>dsc_valid</code> のたびに送信カウンタと一致して 1 ずつ増えることを確認する(300 ワード以上、誤り 0)。</li>
+  <li>RXUSRCLK と clk10_out の周期を測定し、最後に LD4・LD5 の点灯とロック維持を確認する。</li>
+</ol>
+<h3>8.2 結果</h3>
+<table>
+  <tr><th>テスト</th><th>結果</th><th>詳細</th></tr>
+  <tr><td>ギアボックス単体</td><td class="pass">PASS</td><td>出力 117 ワード、スリップ 5 回、ビット誤り 0</td></tr>
+  <tr><td>システム PPM=0</td><td class="pass">PASS</td><td>自動スリップ 53 回でブロックロック(RX リセット完了から約 22 µs)、300 ワード誤り 0、hdr_bad=0、FPGA 内デスクランブラ 1,851 ワード誤り 0、LD4/LD5 点灯、RXUSRCLK 30.303 ns、clk10 100.000 ns</td></tr>
+  <tr><td>システム PPM=+200</td><td class="pass">PASS</td><td>自動スリップ 53 回でロック、デスクランブラ誤り 0、RXUSRCLK 30.297 ns、clk10 99.980 ns(データ側に追従)</td></tr>
+  <tr><td>システム P/N 反転</td><td class="pass">PASS</td><td>rxpolarity=1 で正常受信、自動スリップ 53 回でロック、デスクランブラ誤り 0</td></tr>
+  <tr><td>システム SCR_ORDER=1</td><td class="pass">PASS</td><td>ワードの bit0 から順にスクランブルする ASIC を模擬。DSC_SCR_ORDER=1 でデスクランブラ 1,835 ワード誤り 0</td></tr>
+</table>
+<div class="warn"><b>制約:</b> Vivado の GTPE2 シミュレーションモデル(暗号化)では、Wizard の RX リセットシーケンス(量産シリコン向け補正 <code>gtrxreset_seq</code> を含む)が完了せず RXRESETDONE が出ないため、システム試験では GTP を振る舞いモデルに置き換えています。GTP より後段の自作ロジックはすべて検証済みですが、<b>アナログの CDR 性能と Wizard のリセット動作は実機で確認する必要があります。</b>実際に、4章の PLL0RESET 未接続は振る舞いモデルでは再現せず、実機で見つかりました。</div>
+
+<h2>9. 実装結果</h2>
+<table>
+  <tr><th>項目</th><th>値</th></tr>
+  <tr><td>タイミング</td><td>WNS +1.767 ns / WHS +0.029 ns(すべて満足)</td></tr>
+  <tr><td>Slice LUT</td><td>5,606 / 133,800(4.2 %)</td></tr>
+  <tr><td>Slice Register</td><td>8,388 / 267,600(3.1 %)</td></tr>
+  <tr><td>Block RAM</td><td>17.5 / 365(ILA)</td></tr>
+  <tr><td>GTPE2_CHANNEL / MMCM / BUFG</td><td>1 / 4、2 / 10(clk50、clk10)、6 / 32</td></tr>
+  <tr><td>生成物</td><td><code>vivado/rx_cdr.runs/impl_1/rx_cdr_top.bit</code>、<code>rx_cdr_top.ltx</code></td></tr>
+</table>
+
+<h2>10. 注意事項</h2>
+<ul>
+  <li><b>電源投入順:</b> refclk が無い状態でコンフィグすると、RX リセットシーケンスが完了しないことがあります。FG を先に ON にするか、後から CPU_RESET / VIO soft_reset でリセットし直してください。</li>
+  <li><b>GT Wizard IP の設定:</b> Wizard の不具合を設定で回避しています(4章)。<b>TX を無効に戻さない</b>こと、<b>DRP/System clock を約 76 MHz 以上にしない</b>ことを守ってください。DRP/System clock を変えたら、<code>sysclk_in</code> に入れる実際の周波数も合わせてください。IP キャッシュは無効のままにしてください。</li>
+  <li><b>TX 出力:</b> FMC DP0_C2M(SMA)に TX の出力(データ 0 固定)が出ます。使わない場合は何も接続しないでください。</li>
+  <li><b>周波数差:</b> CDR の追従範囲(目安 ±200 ppm)を超えるとデータが取れません。ASIC と FG を同じリファレンスに同期させてください。<code>rx_freq_hz</code> でずれを確認できます。</li>
+  <li><b>入力信号:</b> データ入力は約 750 mVpp 差動、AC カップル済みで GTP の入力範囲内です。</li>
+  <li><b>デスクランブル:</b> FPGA 内でデスクランブルし、<code>dsc_byte0〜7</code> として ILA で見られます(5.3 節)。ASIC のスクランブラの順番は未確認のため、既定は「受信の順番」(<code>DSC_SCR_ORDER=0</code>)です。実機で期待値と一致しない場合は <code>DSC_SCR_ORDER=1</code> を試してください。PC 側で確かめる場合の参照実装は <code>sim/tb_rx_cdr_top.v</code> の <code>descramble</code> 関数にあります。</li>
+</ul>
+
+</body>
+</html>

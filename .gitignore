@@ -1,0 +1,25 @@
+# ---- Vivado プロジェクト：xpr だけ残し、ほかは生成物 ----
+vivado/*
+!vivado/rx_cdr.xpr
+
+# ---- IP：xci だけ残す（出力ファイルは Generate Output Products で作り直す）----
+ip/*/*
+!ip/*/*.xci
+
+# ---- シミュレーションの生成物 ----
+sim/work/
+
+# ---- Vivado のログ・一時ファイル ----
+.Xil/
+*.jou
+*.log
+*.pb
+*.str
+*.wdb
+*.backup.*
+webtalk*
+usage_statistics_webtalk.*
+
+# ---- ツール固有（個人設定）----
+.vivado-ai/
+.claude/settings.local.json

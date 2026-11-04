@@ -4,6 +4,7 @@
 //
 //  Pseudo ASIC: 660 Mbps 64b66b stream
 //    - sync header 01 (data) / 10 (control), not scrambled
+//      10 is sent when counter[2:0] == 0, so the TB knows each word's header from its value
 //    - payload = 64bit counter, scrambled with x^58 + x^39 + 1 (IEEE 802.3 Cl.49)
 //    - bit order: header[0], header[1], payload[63] ... payload[0] (MSB first)
 //    - SCR_ORDER 0: scrambled in transmit order, 1: scrambled from payload bit0 to bit63
@@ -14,6 +15,11 @@
 //    4. check on-chip monitor (hdr_bad_per1024 == 0, LED4/LED5)
 //       and the on-chip descrambler output (dsc_byte7..0 = counter, increments)
 //    5. measure RXUSRCLK and 10 MHz output periods
+//    6. EventDataGenerator output (tcp_tx_wr / tcp_tx_data, SiTCP replaced by forces):
+//       9 bytes per event = {flag, trigger, Timestamp[5:0]}, data[63:56] ... data[7:0]
+//       - data = counter values selected by HDR_SEL (header_sel), in order
+//       - Timestamp increments by 1 (mod 64), flag = 1 marks dropped words (almost_full)
+//       - Trigger is driven high for events N_EVT/4 .. N_EVT/2 and must appear as one run
 `timescale 1ps / 1fs
 module tb_rx_cdr_top;
 
@@ -24,18 +30,21 @@ module tb_rx_cdr_top;
     parameter integer SWAP_PN  = 0;      // 1: swap P/N of serial input (tests RXPOLARITY)
     parameter integer N_CHECK  = 300;    // number of 66bit words checked after alignment
     parameter integer SCR_ORDER = 0;     // ASIC scrambler order (also sets DUT DSC_SCR_ORDER)
+    parameter integer HDR_SEL  = 0;      // header_sel: 0 = valid(01), 1 = unvalid(10), 2 = both
+    parameter integer N_EVT    = 200;    // number of EventDataGenerator events checked
 
     localparam real UI_PS       = 1.0e6 / 660.0 / (1.0 + PPM * 1.0e-6); // 1515.15 ps
     localparam real REFCLK_HALF = 1.0e6 / 105.6 / 2.0;                 // 4734.85 ps
-    localparam real SYSCLK_HALF = 5000.0;                              // 100 MHz
+    localparam real OSC_HALF    = 5000.0;                              // 100 MHz
 
     // ------------------------------------------------------------------
     // Clocks / DUT
     // ------------------------------------------------------------------
-    reg sysclk = 1'b0;
+    reg osc    = 1'b0;
     reg refclk = 1'b0;
     reg sdata  = 1'b0;
-    always #(SYSCLK_HALF) sysclk = ~sysclk;
+    reg trigger = 1'b0;
+    always #(OSC_HALF)    osc    = ~osc;
     always #(REFCLK_HALF) refclk = ~refclk;
 
     wire       clk10_out;
@@ -44,14 +53,15 @@ module tb_rx_cdr_top;
     wire       rxn = SWAP_PN ?  sdata : ~sdata;
 
     rx_cdr_top #(.DSC_SCR_ORDER(SCR_ORDER)) dut (
-        .sysclk     (sysclk),
+        .osc        (osc),
         .cpu_resetn (1'b1),
         .refclk_p   (refclk),
         .refclk_n   (~refclk),
         .rxp        (rxp),
         .rxn        (rxn),
         .clk10_out  (clk10_out),
-        .led        (led)
+        .led        (led),
+        .Trigger    (trigger)
     );
 
     // ------------------------------------------------------------------
@@ -64,6 +74,11 @@ module tb_rx_cdr_top;
     reg        s;
     integer    i;
 
+    // header sent with counter value c (tx_hdr[0] is sent first)
+    function [1:0] tx_hdr_of(input [63:0] c);
+        tx_hdr_of = (c[2:0] == 3'd0) ? 2'b10 : 2'b01;
+    endfunction
+
     task send_bit(input b);
         begin
             sdata = b;
@@ -74,7 +89,7 @@ module tb_rx_cdr_top;
     initial begin
         #(100.0 * UI_PS);
         forever begin
-            tx_hdr = ($random % 8 == 0) ? 2'b10 : 2'b01;
+            tx_hdr = tx_hdr_of(tx_cnt);
             send_bit(tx_hdr[0]);
             send_bit(tx_hdr[1]);
             for (i = 0; i < 64; i = i + 1) begin
@@ -140,6 +155,85 @@ module tb_rx_cdr_top;
         end
 
     // ------------------------------------------------------------------
+    // EventDataGenerator output check
+    // ------------------------------------------------------------------
+    // header as seen by rx_cdr_top: header_64b66b = {dsc_hdr[0], dsc_hdr[1]}
+    function selected(input [63:0] c);
+        reg [1:0] h, h64;
+        begin
+            h   = tx_hdr_of(c);
+            h64 = {h[0], h[1]};
+            selected = (HDR_SEL == 0) ? (h64 == 2'b01) :
+                       (HDR_SEL == 1) ? (h64 == 2'b10) :
+                       (HDR_SEL == 2) ? (h64 == 2'b01 || h64 == 2'b10) : 1'b0;
+        end
+    endfunction
+
+    reg  [7:0]  ev_b [0:8];
+    reg  [63:0] ev_data, ev_prev, ev_exp;
+    reg  [5:0]  ev_ts_prev;
+    reg         ev_trig_prev = 1'b0;
+    integer     ev_i = 0, ev_n = 0, ev_err = 0, ev_ts_err = 0;
+    integer     ev_flag_n = 0, ev_drop = 0, ev_trig_n = 0, ev_trig_runs = 0;
+
+    always @(posedge dut.SYSCLK)
+        if (dut.tcp_tx_wr === 1'b1) begin
+            ev_b[ev_i] = dut.tcp_tx_data;
+            ev_i = ev_i + 1;
+            if (ev_i == 9) begin
+                ev_i    = 0;
+                ev_data = {ev_b[1], ev_b[2], ev_b[3], ev_b[4], ev_b[5], ev_b[6], ev_b[7], ev_b[8]};
+                if (ev_n < 5)
+                    $display("[%0t ps]   event %0d: flag=%b trig=%b ts=%0d data=%h", $time, ev_n,
+                             ev_b[0][7], ev_b[0][6], ev_b[0][5:0], ev_data);
+                if (!selected(ev_data)) begin
+                    ev_err = ev_err + 1;
+                    if (ev_err <= 5)
+                        $display("[%0t ps]   event error: data %h is not selected by HDR_SEL=%0d", $time, ev_data, HDR_SEL);
+                end
+                if (ev_n > 0) begin
+                    ev_exp = ev_prev + 64'd1;
+                    while (!selected(ev_exp)) ev_exp = ev_exp + 64'd1;
+                    if (ev_b[0][7]) begin
+                        // words were dropped (Data_FIFO almost_full): data may skip ahead
+                        ev_flag_n = ev_flag_n + 1;
+                        if (ev_data <= ev_prev) begin
+                            ev_err = ev_err + 1;
+                            if (ev_err <= 5)
+                                $display("[%0t ps]   event error: got %h after %h (flag=1)", $time, ev_data, ev_prev);
+                        end else
+                            while (ev_exp < ev_data) begin
+                                ev_drop = ev_drop + 1;
+                                ev_exp  = ev_exp + 64'd1;
+                                while (!selected(ev_exp)) ev_exp = ev_exp + 64'd1;
+                            end
+                    end else begin
+                        if (ev_data !== ev_exp) begin
+                            ev_err = ev_err + 1;
+                            if (ev_err <= 5)
+                                $display("[%0t ps]   event error: got %h expected %h", $time, ev_data, ev_exp);
+                        end
+                        if (ev_b[0][5:0] !== ev_ts_prev + 6'd1) begin
+                            ev_ts_err = ev_ts_err + 1;
+                            if (ev_ts_err <= 5)
+                                $display("[%0t ps]   timestamp error: got %0d expected %0d", $time,
+                                         ev_b[0][5:0], ev_ts_prev + 6'd1);
+                        end
+                    end
+                end
+                if (ev_b[0][6]) ev_trig_n = ev_trig_n + 1;
+                if (ev_b[0][6] && !ev_trig_prev) ev_trig_runs = ev_trig_runs + 1;
+                ev_trig_prev = ev_b[0][6];
+                ev_prev    = ev_data;
+                ev_ts_prev = ev_b[0][5:0];
+                ev_n       = ev_n + 1;
+                // Trigger input pattern (asynchronous to SYSCLK)
+                if (ev_n == N_EVT / 4) #(3_141) trigger = 1'b1;
+                if (ev_n == N_EVT / 2) #(2_718) trigger = 1'b0;
+            end
+        end
+
+    // ------------------------------------------------------------------
     // Main sequence
     // ------------------------------------------------------------------
     reg  [65:0] w;
@@ -150,6 +244,11 @@ module tb_rx_cdr_top;
     initial begin
         errors  = 0;
         force dut.vio_slip = 1'b0;
+        force dut.header_sel    = HDR_SEL;
+        // SiTCP is not instantiated yet: always connected, never full
+        force dut.tcp_open_ack  = 1'b1;
+        force dut.tcp_close_req = 1'b0;
+        force dut.tcp_tx_full   = 1'b0;
         if (SWAP_PN) force dut.vio_rxpolarity = 1'b1;
 
         $display("[%0t ps] TB start: UI=%0.3f ps, PPM=%0.1f, SWAP_PN=%0d", $time, UI_PS, PPM, SWAP_PN);
@@ -229,6 +328,30 @@ module tb_rx_cdr_top;
             $display("[%0t ps] FAIL: block lock lost or LED4/LED5 off", $time);
             errors = errors + 1;
         end
+        // 6. EventDataGenerator output
+        fork : wait_evt
+            begin
+                wait (ev_n >= N_EVT);
+                disable wait_evt;
+            end
+            begin
+                #(1_500_000_000);  // 1.5 ms
+                disable wait_evt;
+            end
+        join
+        $display("[%0t ps] EventDataGenerator: HDR_SEL=%0d events=%0d data errors=%0d timestamp errors=%0d",
+                 $time, HDR_SEL, ev_n, ev_err, ev_ts_err);
+        $display("[%0t ps]   flag=1 events=%0d dropped words=%0d, trigger events=%0d in %0d run(s), last data=%h",
+                 $time, ev_flag_n, ev_drop, ev_trig_n, ev_trig_runs, ev_prev);
+        if (ev_n < N_EVT || ev_err != 0 || ev_ts_err != 0) begin
+            $display("[%0t ps] FAIL: EventDataGenerator output", $time);
+            errors = errors + 1;
+        end
+        if (ev_trig_runs != 1 || ev_trig_n == 0) begin
+            $display("[%0t ps] FAIL: trigger bit (expected one run of trigger=1 events)", $time);
+            errors = errors + 1;
+        end
+
         $display("[%0t ps] LED = %b, auto slips total = %0d", $time, led, auto_slips);
         if (errors == 0) $display("*** TEST PASSED ***");
         else             $display("*** TEST FAILED (errors=%0d) ***", errors);

@@ -8,7 +8,7 @@
 module rx_cdr_top #(
     parameter integer DSC_SCR_ORDER = 0   // descrambler bit order, see descrambler_64.v
 ) (
-    input  wire       sysclk,          // 100 MHz (R4)
+    input  wire       osc,             // 100 MHz (R4)
     input  wire       cpu_resetn,      // CPU_RESET button, active low
     input  wire       refclk_p,        // GBTCLK0_M2C
     input  wire       refclk_n,
@@ -18,13 +18,23 @@ module rx_cdr_top #(
     output wire       txn,
     output wire       clk10_out,       // Pmod JA1
     output wire [7:0] led,
-    input  wire       Trigger
+    input  wire       Trigger,
+//Network
+        output          ETH_MDC,
+        inout           ETH_MDIO,
+        output          ETH_RST,
+        input [3:0]     ETH_RXD,
+        input           ETH_RXDV,
+        output          ETH_GTXCLK,
+        output          ETH_TXEN,
+        output [3:0]    ETH_TXD,
+        input           ETH_RXCLK    
 );
     // ------------------------------------------------------------------
-    // sysclk domain reset
+    // osc domain reset
     // ------------------------------------------------------------------
-    wire sysclk_bufg;
-    BUFG sysclk_bufg_i (.I(sysclk), .O(sysclk_bufg));
+    wire osc_bufg;
+    BUFG osc_bufg_i (.I(osc), .O(osc_bufg));
 
     // 50 MHz for gtp_rx sysclk_in (wizard DRP/system clock = 50 MHz)
     wire clk50_mmcm, clk50_fb, clk50_locked, clk50;
@@ -34,7 +44,7 @@ module rx_cdr_top #(
         .CLKFBOUT_MULT_F  (10.0),     // VCO 1000 MHz
         .CLKOUT0_DIVIDE_F (20.0)      // 50 MHz
     ) mmcm_clk50_i (
-        .CLKIN1   (sysclk_bufg),
+        .CLKIN1   (osc_bufg),
         .CLKFBIN  (clk50_fb),
         .CLKFBOUT (clk50_fb),
         .CLKFBOUTB(),
@@ -48,7 +58,7 @@ module rx_cdr_top #(
     BUFG clk50_bufg_i (.I(clk50_mmcm), .O(clk50));
 
     (* ASYNC_REG = "TRUE" *) reg [2:0] cpu_rst_sync = 3'b111;
-    always @(posedge sysclk_bufg) cpu_rst_sync <= {cpu_rst_sync[1:0], ~cpu_resetn};
+    always @(posedge osc_bufg) cpu_rst_sync <= {cpu_rst_sync[1:0], ~cpu_resetn};
     wire cpu_rst = cpu_rst_sync[2];
 
     wire vio_soft_reset;
@@ -71,6 +81,36 @@ module rx_cdr_top #(
     wire           rbcp_re        ;
     wire           rbcp_ack       ;
     wire           rbcp_act       ;
+
+    wire SYSCLK;
+    wire SYSCLK_rst;   
+
+    Network Network(
+        .RST(SYSCLK_rst),
+        .SYSCLK(SYSCLK),        
+        .ETH_MDC(ETH_MDC),
+        .ETH_MDIO(ETH_MDIO),
+        .ETH_RST(ETH_RST),
+        .ETH_RXD(ETH_RXD[3:0]),
+        .ETH_RXDV(ETH_RXDV),
+        .ETH_GTXCLK(ETH_GTXCLK),
+        .ETH_TXEN(ETH_TXEN),
+        .ETH_TXD(ETH_TXD[3:0]),
+        .ETH_RXCLK(ETH_RXCLK), 
+        .tcp_tx_full(tcp_tx_full),
+        .tcp_tx_wr(tcp_tx_wr),
+        .tcp_tx_data(tcp_tx_data[7:0]),
+        .tcp_close_req(tcp_close_req),
+        .tcp_open_ack(tcp_open_ack),
+        .rbcp_addr(rbcp_addr[31:0]),
+        .rbcp_wd(rbcp_wd[7:0]),
+        .rbcp_we(rbcp_we),
+        .rbcp_rd(rbcp_rd[7:0]),
+        .rbcp_re(rbcp_re),
+        .rbcp_ack(rbcp_ack),
+        .rbcp_act(rbcp_act),
+        .SiTCP_IP_ADDR_OUT()
+    );
 
 
 
@@ -253,11 +293,11 @@ module rx_cdr_top #(
     );
 
     // ------------------------------------------------------------------
-    // Recovered clock frequency counter (1 s gate from sysclk)
+    // Recovered clock frequency counter (1 s gate from osc)
     // ------------------------------------------------------------------
     reg [26:0] gate_cnt = 27'd0;
     reg        gate     = 1'b0;
-    always @(posedge sysclk_bufg) begin
+    always @(posedge osc_bufg) begin
         if (gate_cnt == 27'd99_999_999) begin
             gate_cnt <= 27'd0;
             gate     <= ~gate;
@@ -282,7 +322,6 @@ module rx_cdr_top #(
     // ------------------------------------------------------------------
     //  clock 33MHz (GT)  --> 132MHz (SYSCLK)
     // ------------------------------------------------------------------
-    wire SYSCLK;
     wire clk_wiz_SYSCLK_locked;
 
   clk_wiz_SYSCLK clk_wiz_SYSCLK
@@ -290,13 +329,12 @@ module rx_cdr_top #(
     // Clock out ports
     .SYSCLK(SYSCLK),     // output SYSCLK
     // Status and control signals
-    .reset(), // input reset
+    .reset(~rx_fsm_reset_done), // input reset
     .locked(clk_wiz_SYSCLK_locked),       // output locked
    // Clock in ports
     .clk_in1(rxusrclk)      // input clk_in1
     );
 
-    wire SYSCLK_rst;
     assign SYSCLK_rst = ~clk_wiz_SYSCLK_locked;
 
     // ------------------------------------------------------------------
@@ -310,11 +348,12 @@ module rx_cdr_top #(
     localparam HEADER_SEL_BOTH = 2;
     
     
-    assign FIFO_rxclk_to_SYSCLK_wr_en = (header_sel == HEADER_SEL_VALID && header_64b66b == HEADER_VALID) ? 1'b1 :
+    assign FIFO_rxclk_to_SYSCLK_wr_en = dsc_valid && (
+                                        (header_sel == HEADER_SEL_VALID && header_64b66b == HEADER_VALID) ? 1'b1 :
                                         (header_sel == HEADER_SEL_UNVALID && header_64b66b == HEADER_UNVALID) ? 1'b1 :
-                                        (header_sel == HEADER_SEL_BOTH && 
+                                        (header_sel == HEADER_SEL_BOTH &&
                                               (header_64b66b == HEADER_VALID || header_64b66b == HEADER_UNVALID)) ? 1'b1 :
-                                        1'b0;
+                                        1'b0);
     wire FIFO_rxclk_to_SYSCLK_rd_en;
     wire FIFO_rxclk_to_SYSCLK_empty;
     assign FIFO_rxclk_to_SYSCLK_rd_en = ~FIFO_rxclk_to_SYSCLK_empty;
@@ -355,13 +394,18 @@ module rx_cdr_top #(
     //tmp
     wire DataOn;
     assign DataOn = 1;
-    
+
+    // Trigger (Pmod JB1, asynchronous) -> SYSCLK domain
+    (* ASYNC_REG = "TRUE" *) reg [1:0] trigger_sync = 2'b00;
+    always @(posedge SYSCLK) trigger_sync <= {trigger_sync[0], Trigger};
+    wire trigger_sys = trigger_sync[1];
+
     EventDataGenerator EventDataGenerator(
         .SYSCLK(SYSCLK),
         .RST(SYSCLK_rst),
         .dataupdate(dataupdate),
         .total_signal(total_signal[63:0]),
-        .trigger_check(Trigger),
+        .trigger_check(trigger_sys),
         .Timestamp(Timestamp[6:0]),
         .tcp_tx_wr(tcp_tx_wr),
         .tcp_tx_data(tcp_tx_data[7:0]),
@@ -407,10 +451,10 @@ module rx_cdr_top #(
     );
 
     // ------------------------------------------------------------------
-    // VIO (sysclk domain). Status inputs are quasi-static.
+    // VIO (osc domain). Status inputs are quasi-static.
     // ------------------------------------------------------------------
     vio_ctrl vio_ctrl_i (
-        .clk        (sysclk_bufg),
+        .clk        (osc_bufg),
         .probe_in0  ({1'b0, block_lock, pll0refclklost, mmcm_locked, rxresetdone,
                       rx_fsm_reset_done, tx_fsm_reset_done, pll0lock}),
         .probe_in1  (rx_freq_hz),
@@ -427,7 +471,7 @@ module rx_cdr_top #(
     reg [24:0] rx_hb  = 25'd0;
     reg [26:0] sys_hb = 27'd0;
     always @(posedge rxusrclk2)   rx_hb  <= rx_hb + 25'd1;
-    always @(posedge sysclk_bufg) sys_hb <= sys_hb + 27'd1;
+    always @(posedge osc_bufg) sys_hb <= sys_hb + 27'd1;
 
     assign led[0] = pll0lock;
     assign led[1] = rx_fsm_reset_done;

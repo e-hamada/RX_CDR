@@ -15,7 +15,7 @@
 //    4. check on-chip monitor (hdr_bad_per1024 == 0, LED4/LED5)
 //       and the on-chip descrambler output (dsc_byte7..0 = counter, increments)
 //    5. measure RXUSRCLK and 10 MHz output periods
-//    6. EventDataGenerator output (tcp_tx_wr / tcp_tx_data, SiTCP replaced by forces):
+//    6. EventDataGenerator output (tcp_tx_wr / tcp_tx_data, SiTCP replaced by sim/network_stub.v):
 //       9 bytes per event = {flag, trigger, Timestamp[5:0]}, data[63:56] ... data[7:0]
 //       - data = counter values selected by HDR_SEL (header_sel), in order
 //       - Timestamp increments by 1 (mod 64), flag = 1 marks dropped words (almost_full)
@@ -61,7 +61,11 @@ module tb_rx_cdr_top;
         .rxn        (rxn),
         .clk10_out  (clk10_out),
         .led        (led),
-        .Trigger    (trigger)
+        .Trigger    (trigger),
+        .txp(), .txn(),
+        .ETH_MDC(), .ETH_MDIO(), .ETH_RST(),
+        .ETH_RXD(4'd0), .ETH_RXDV(1'b0), .ETH_RXCLK(1'b0),
+        .ETH_GTXCLK(), .ETH_TXEN(), .ETH_TXD()
     );
 
     // ------------------------------------------------------------------
@@ -245,10 +249,6 @@ module tb_rx_cdr_top;
         errors  = 0;
         force dut.vio_slip = 1'b0;
         force dut.header_sel    = HDR_SEL;
-        // SiTCP is not instantiated yet: always connected, never full
-        force dut.tcp_open_ack  = 1'b1;
-        force dut.tcp_close_req = 1'b0;
-        force dut.tcp_tx_full   = 1'b0;
         if (SWAP_PN) force dut.vio_rxpolarity = 1'b1;
 
         $display("[%0t ps] TB start: UI=%0.3f ps, PPM=%0.1f, SWAP_PN=%0d", $time, UI_PS, PPM, SWAP_PN);
@@ -364,6 +364,21 @@ module tb_rx_cdr_top;
         $display("[%0t ps] FAIL: watchdog timeout (pll0lock=%b rx_fsm_reset_done=%b)",
                  $time, dut.pll0lock, dut.rx_fsm_reset_done);
         $finish;
+    end
+
+    initial begin
+        force dut.tcp_tx_full = 0;
+        force dut.tcp_close_req = 0;
+        force dut.tcp_open_ack = 1;
+        force dut.rbcp_addr = 0;
+        force dut.rbcp_wd = 0;
+        force dut.rbcp_we = 0;
+        force dut.rbcp_rd = 0;
+        force dut.rbcp_re = 0;
+        force dut.rbcp_ack = 0;
+        force dut.rbcp_act = 0;
+        
+        
     end
 
 endmodule

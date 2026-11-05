@@ -34,32 +34,33 @@
 <body>
 
 <h1>RX CDR ファームウェア説明書</h1>
-<div class="meta">Nexys Video (XC7A200T-1SBG484C) + HiTech FMC SMA モジュール ／ 660 Mbps GTP 受信・CDR 試験用 ／ 2026-10-08(2026-10-23 改訂:GT Wizard の PLL0 リセット未接続を修正 ／ 2026-10-26 改訂:Wizard の不具合を設定で回避(TX 有効・DRP 50 MHz)、64b66b ブロックロック、デスクランブラとデスクランブル済みバイトの ILA 観測を追加)<br>
+<div class="meta">Nexys Video (XC7A200T-1SBG484C) + HiTech FMC SMA モジュール ／ 660 Mbps GTP 受信・CDR 試験用 ／ 2026-10-08(2026-10-23 改訂:GT Wizard の PLL0 リセット未接続を修正 ／ 2026-10-26 改訂:Wizard の不具合を設定で回避(TX 有効・DRP 50 MHz)、64b66b ブロックロック、デスクランブラとデスクランブル済みバイトの ILA 観測を追加 ／ 2026-11-05 改訂:SiTCP(Gigabit Ethernet)によるデータ読み出し、Trigger 入力、ヘッダ選択を追加。sysclk を osc に改名)<br>
 プロジェクト: <code>firmware/RX_CDR/RX_CDR</code> ／ Vivado 2025.1</div>
 
 <h2>1. 概要</h2>
-<p>自作ASICが出力する660 Mbpsのシリアルデータ(64b66b スクランブル)を、Artix-7のGTPトランシーバで受信してクロック・データ・リカバリ(CDR)を行うための試験用ファームウェアです。「まずデータを正しく取得できるか」を確認することが目的です。66 bit 境界は 64b66b のシンクヘッダを使ったブロックロックで自動的に合わせます(VIO からの手動スリップも残しています)。</p>
+<p>自作ASICが出力する660 Mbpsのシリアルデータ(64b66b スクランブル)を、Artix-7のGTPトランシーバで受信してクロック・データ・リカバリ(CDR)を行うための試験用ファームウェアです。「まずデータを正しく取得できるか」を確認することが目的です。66 bit 境界は 64b66b のシンクヘッダを使ったブロックロックで自動的に合わせます(VIO からの手動スリップも残しています)。デスクランブルした 64 bit データは、Trigger 入力とタイムスタンプを付けたイベントとして SiTCP(TCP)で PC へ送ります。</p>
 <table>
   <tr><th style="width:28%">機能</th><th>実装</th></tr>
   <tr><td>CDR</td><td>GTPE2_CHANNEL_X0Y7(FMC DP0_M2C)。LPMモード、ライン速度 660 Mbps</td></tr>
   <tr><td>シリアル→パラレル</td><td>GTPで20 bitに変換し、ギアボックスで66 bitに変換(33ワード → 10フレーム)</td></tr>
   <tr><td>66 bit 境界検出</td><td>64b66b ブロックロック(IEEE 802.3 Cl.49 方式)。不正ヘッダごとに自動で 1 bit スリップ</td></tr>
   <tr><td>デスクランブル</td><td>自己同期型 1+x<sup>39</sup>+x<sup>58</sup>。ブロックロック後に 64 bit ペイロードをデスクランブルし、8 bit × 8 個に分割(MSB ファースト)</td></tr>
+  <tr><td>データ読み出し</td><td>ヘッダで選んだワード(VIO <code>header_sel</code>)を 132 MHz の SYSCLK に乗せ換え、1 ワード = 9 バイトのイベント({flag, Trigger, Timestamp} + 64 bit データ)にして SiTCP の TCP で送信(5.7〜5.9 節)</td></tr>
   <tr><td>データ観測</td><td>ILA(66 bitワード、valid、生の20 bit、ヘッダ判定、デスクランブル済み 8 bit × 8、valid、ヘッダ)。RXUSRCLK 33 MHzで取得</td></tr>
   <tr><td>復元クロック出力</td><td>RXUSRCLK 33 MHz → MMCM(×30 ÷99)→ 10 MHz を Pmod JA1 へ出力</td></tr>
-  <tr><td>状態監視・操作</td><td>VIO(PLLロック、リセット完了、ブロックロック、受信クロック周波数、ヘッダ異常数 / 手動スリップ、極性反転、ソフトリセット)、LED</td></tr>
+  <tr><td>状態監視・操作</td><td>VIO(PLLロック、リセット完了、ブロックロック、受信クロック周波数、ヘッダ異常数 / 手動スリップ、極性反転、ソフトリセット、ヘッダ選択)、LED</td></tr>
 </table>
 
 <h2>2. システム構成</h2>
 <div class="fig">
-<svg width="680" height="330" viewBox="0 0 680 330" xmlns="http://www.w3.org/2000/svg">
+<svg width="680" height="470" viewBox="0 0 680 470" xmlns="http://www.w3.org/2000/svg">
   <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1d2430"/></marker></defs>
   <style>.b{fill:#e8f0fa;stroke:#1f5fa8;stroke-width:1.3}.e{fill:#f4f6f9;stroke:#8a94a4;stroke-width:1;stroke-dasharray:4 3}.t{font-size:11px;fill:#1d2430}.s{font-size:9px;fill:#5a6474}.l{stroke:#1d2430;stroke-width:1.2;fill:none;marker-end:url(#ar)}</style>
   <!-- external -->
   <rect class="e" x="5" y="40" width="110" height="46" rx="4"/><text class="t" x="60" y="60" text-anchor="middle">自作ASIC</text><text class="s" x="60" y="76" text-anchor="middle">660 Mbps 64b66b</text>
   <rect class="e" x="5" y="150" width="110" height="46" rx="4"/><text class="t" x="60" y="170" text-anchor="middle">ファンクションGen.</text><text class="s" x="60" y="186" text-anchor="middle">105.6 MHz 矩形波</text>
   <!-- FPGA boundary -->
-  <rect x="140" y="8" width="535" height="315" rx="6" fill="none" stroke="#1f5fa8" stroke-width="1" stroke-dasharray="6 4"/>
+  <rect x="140" y="8" width="535" height="395" rx="6" fill="none" stroke="#1f5fa8" stroke-width="1" stroke-dasharray="6 4"/>
   <text class="s" x="148" y="22">XC7A200T (Nexys Video)  ／ FMC 経由</text>
   <!-- GTP -->
   <rect class="b" x="160" y="35" width="135" height="175" rx="4"/>
@@ -103,10 +104,25 @@
   <path class="l" d="M455,258 H495"/><text class="s" x="460" y="252">10 MHz</text>
   <path class="l" d="M565,258 H690"/><text class="s" x="595" y="252">Pmod JA1</text>
   <!-- VIO -->
-  <rect class="b" x="160" y="235" width="135" height="70" rx="4"/><text class="t" x="227" y="255" text-anchor="middle">VIO (vio_ctrl)</text><text class="s" x="227" y="271" text-anchor="middle">sysclk 100 MHz</text><text class="s" x="227" y="286" text-anchor="middle">手動 slip / polarity / reset</text>
+  <rect class="b" x="160" y="235" width="135" height="70" rx="4"/><text class="t" x="227" y="255" text-anchor="middle">VIO (vio_ctrl)</text><text class="s" x="227" y="271" text-anchor="middle">osc 100 MHz</text><text class="s" x="227" y="286" text-anchor="middle">手動 slip / polarity / reset</text><text class="s" x="227" y="299" text-anchor="middle">header_sel</text>
   <path class="l" d="M227,235 V210"/>
   <path class="l" d="M295,250 H305 V100 H342 V90"/>
   <rect class="b" x="495" y="290" width="165" height="26" rx="4"/><text class="t" x="577" y="307" text-anchor="middle">LED[7:0]</text>
+  <!-- readout path (SYSCLK 132 MHz) -->
+  <path class="l" d="M660,185 H668 V326 H262 V335"/><text class="s" x="400" y="321">dsc_data(64 bit)</text>
+  <path class="l" d="M227,305 V335"/>
+  <rect class="b" x="160" y="335" width="125" height="46" rx="4"/><text class="t" x="222" y="353" text-anchor="middle">FIFO_rxclk_to_</text><text class="t" x="222" y="367" text-anchor="middle">SYSCLK</text><text class="s" x="222" y="378" text-anchor="middle">33 → 132 MHz</text>
+  <path class="l" d="M285,358 H310"/>
+  <rect class="b" x="310" y="335" width="140" height="46" rx="4"/><text class="t" x="380" y="354" text-anchor="middle">EventDataGenerator</text><text class="s" x="380" y="371" text-anchor="middle">9 byte / イベント</text>
+  <path class="l" d="M450,358 H475"/><text class="s" x="452" y="352">TCP</text>
+  <rect class="b" x="475" y="335" width="185" height="46" rx="4"/><text class="t" x="567" y="354" text-anchor="middle">Network (SiTCP)</text><text class="s" x="567" y="371" text-anchor="middle">RGMII / TCP 24 / RBCP 4660</text>
+  <text class="s" x="148" y="396">SYSCLK 132 MHz = RXUSRCLK × 4(clk_wiz_SYSCLK)</text>
+  <!-- external (bottom) -->
+  <rect class="e" x="310" y="420" width="140" height="40" rx="4"/><text class="t" x="380" y="437" text-anchor="middle">Trigger</text><text class="s" x="380" y="452" text-anchor="middle">Pmod JB1</text>
+  <path class="l" d="M380,420 V381"/>
+  <rect class="e" x="475" y="420" width="185" height="40" rx="4"/><text class="t" x="567" y="437" text-anchor="middle">Ethernet PHY → PC</text><text class="s" x="567" y="452" text-anchor="middle">Gigabit Ethernet</text>
+  <path class="l" d="M545,381 V420"/>
+  <path class="l" d="M590,420 V381"/>
 </svg>
 <div class="cap">図1 ブロック図(実線:データ・クロック、破線枠:FPGA外部)</div>
 </div>
@@ -114,16 +130,23 @@
 <h3>2.1 ファイル構成</h3>
 <table>
   <tr><th style="width:36%">ファイル</th><th>内容</th></tr>
-  <tr><td><code>src/rx_cdr_top.v</code></td><td>トップ。GTP、50 MHz 生成 MMCM、ギアボックス、ブロックロック、デスクランブラ、ヘッダ監視、周波数カウンタ、MMCM/ODDR、ILA/VIO、LED。パラメータ <code>DSC_SCR_ORDER</code></td></tr>
+  <tr><td><code>src/rx_cdr_top.v</code></td><td>トップ。GTP、50 MHz 生成 MMCM、ギアボックス、ブロックロック、デスクランブラ、ヘッダ監視、周波数カウンタ、MMCM/ODDR、ILA/VIO、LED、読み出し系(SYSCLK 生成、FIFO、Trigger 同期化、EventDataGenerator、Network)。パラメータ <code>DSC_SCR_ORDER</code></td></tr>
   <tr><td><code>src/gearbox_20to66.v</code></td><td>20 bit → 66 bit ギアボックス(スリップ付き)</td></tr>
   <tr><td><code>src/block_lock_66.v</code></td><td>64b66b ブロックロック(自動スリップ、5.2 節)</td></tr>
   <tr><td><code>src/descrambler_64.v</code></td><td>64b66b ペイロードのデスクランブラ(1+x<sup>39</sup>+x<sup>58</sup>、5.3 節)</td></tr>
-  <tr><td><code>constrs/rx_cdr.xdc</code></td><td>ピン配置、クロック、GTP LOC、非同期クロックグループ</td></tr>
-  <tr><td><code>constrs/debug.xdc</code></td><td>dbg_hub を sysclk に接続(実装時のみ)</td></tr>
+  <tr><td><code>src/Counter.v</code></td><td>タイムスタンプ(7 bit、FIFO から 1 ワード読むごとに +1)</td></tr>
+  <tr><td><code>src/EventDataGenerator.v</code></td><td>64 bit ワードをイベント(9 バイト)にして SiTCP の TCP 送信 FIFO へ書く(5.8 節)</td></tr>
+  <tr><td><code>src/Network.v</code></td><td>SiTCP と RGMII インタフェース(5.9 節)</td></tr>
+  <tr><td><code>src/XC7ASiTCPlib32k_10V/</code></td><td>SiTCP ライブラリ(<code>.ngc</code> ネットリストとラッパ)</td></tr>
+  <tr><td><code>constrs/rx_cdr.xdc</code></td><td>ピン配置、クロック、GTP LOC、非同期クロックグループ、SiTCP のタイミング例外</td></tr>
+  <tr><td><code>constrs/debug.xdc</code></td><td>dbg_hub を osc に接続(実装時のみ)</td></tr>
   <tr><td><code>ip/gtp_rx</code>, <code>ip/ila_rx</code>, <code>ip/vio_ctrl</code></td><td>GT Wizard、ILA、VIO の各IP</td></tr>
+  <tr><td><code>ip/clk_wiz_SYSCLK</code></td><td>RXUSRCLK 33 MHz → SYSCLK 132 MHz(MMCM)</td></tr>
+  <tr><td><code>ip/FIFO_rxclk_to_SYSCLK</code>, <code>ip/Data_FIFO</code>, <code>ip/DATA_FIFO_SiTCP</code></td><td>読み出し系の FIFO(5.7・5.8 節)</td></tr>
+  <tr><td><code>ip/Ethernet_RX_SelectIO</code>, <code>ip/Ethernet_TX_CLK</code></td><td>RGMII 受信(DDR 入力)と送信用クロック(5.9 節)</td></tr>
   <tr><td><code>ip/gtp_rx/</code> の生成ファイル</td><td><b>無修正</b>。Wizard の不具合は IP の設定(TX 有効・DRP 50 MHz)で回避(4章参照)</td></tr>
   <tr><td><code>vivado/rx_cdr.xpr</code></td><td>Vivadoプロジェクト。<code>impl_1/rx_cdr_top.bit</code> と <code>.ltx</code> が生成済み</td></tr>
-  <tr><td><code>sim/</code></td><td>テストベンチ、GTP振る舞いモデル、実行スクリプト(第8章)</td></tr>
+  <tr><td><code>sim/</code></td><td>テストベンチ、GTP振る舞いモデル、Network スタブ、実行スクリプト(第8章)</td></tr>
 </table>
 
 <h2>3. クロックと周波数計画</h2>
@@ -132,16 +155,20 @@
 ライン速度 = 2 × 2640 MHz / RXOUT_DIV(8)       = 660 Mbps   (UI = 1.515 ns)
 RXUSRCLK   = 660 Mbps / 20 bit                  = 33 MHz
 66bitワード = 660 Mbps / 66 bit                  = 10 MHz(平均。33クロック中10回 valid)
-10 MHz出力 = 33 MHz × 30 / 99  (MMCM VCO 990 MHz)</pre>
+10 MHz出力 = 33 MHz × 30 / 99  (MMCM VCO 990 MHz)
+SYSCLK     = 33 MHz × 30.5 / 7.625             = 132 MHz(clk_wiz_SYSCLK、VCO 1006.5 MHz)</pre>
 <table>
   <tr><th>クロック</th><th>周波数</th><th>源</th><th>用途</th></tr>
-  <tr><td>sysclk</td><td>100 MHz</td><td>ボード発振器(R4)</td><td>VIO、dbg_hub、1 sゲート、clk50 の元</td></tr>
-  <tr><td>clk50</td><td>50 MHz</td><td>MMCM(sysclk ×10 ÷20)</td><td>GTP の <code>sysclk_in</code>(GT リセットFSM、DRPCLK、PLL ロック検出)</td></tr>
+  <tr><td>osc</td><td>100 MHz</td><td>ボード発振器(R4)。旧名 sysclk</td><td>VIO、dbg_hub、1 sゲート、clk50 の元</td></tr>
+  <tr><td>clk50</td><td>50 MHz</td><td>MMCM(osc ×10 ÷20)</td><td>GTP の <code>sysclk_in</code>(GT リセットFSM、DRPCLK、PLL ロック検出)</td></tr>
   <tr><td>gtrefclk</td><td>105.6 MHz</td><td>FG → GBTCLK0_M2C(F10/E10)</td><td>GTP PLL0 リファレンス</td></tr>
   <tr><td>RXUSRCLK/2</td><td>33 MHz</td><td>GTP RXOUTCLK(<b>復元クロック</b>、RXOUTCLKSEL=PMA)</td><td>ギアボックス、ILA、ヘッダ監視</td></tr>
   <tr><td>clk10</td><td>10 MHz</td><td>MMCM(RXUSRCLKから生成)</td><td>Pmod JA1 出力</td></tr>
+  <tr><td>SYSCLK</td><td>132 MHz</td><td>clk_wiz_SYSCLK(RXUSRCLK ×4)。<code>rx_fsm_reset_done</code> が立つまでリセット</td><td>読み出し系(FIFO 読み出し側、Counter、EventDataGenerator、SiTCP)。<code>SYSCLK_rst = ~locked</code></td></tr>
+  <tr><td>ETH_RXCLK</td><td>125 MHz</td><td>Ethernet PHY(RGMII RXC、V13)→ BUFIO/BUFR</td><td>RGMII 受信、SiTCP の GMII 受信クロック、TX クロック MMCM の元</td></tr>
+  <tr><td>TX_CLK_125M / TX_CLK_250M</td><td>125 / 250 MHz</td><td>Ethernet_TX_CLK(MMCM、ETH_RXCLK から)</td><td>SiTCP の GMII 送信、ETH_GTXCLK(ODDR)/ RGMII 送信の 4 bit 切り替え</td></tr>
 </table>
-<div class="box">RXUSRCLK には refclk ではなく CDR で復元したクロック(PMAの RXOUTCLK)を使っています。データ側の周波数が refclk とずれても、RXUSRCLK と 10 MHz出力はデータ側に追従します(シミュレーションで +200 ppm 時の追従を確認済み)。CDR が追従できる周波数差の目安は ±200 ppm 程度なので、ASIC と FG は同期させて使うのが安全です。</div>
+<div class="box">RXUSRCLK には refclk ではなく CDR で復元したクロック(PMAの RXOUTCLK)を使っています。データ側の周波数が refclk とずれても、RXUSRCLK と 10 MHz出力はデータ側に追従します(シミュレーションで +200 ppm 時の追従を確認済み)。CDR が追従できる周波数差の目安は ±200 ppm 程度なので、ASIC と FG は同期させて使うのが安全です。SYSCLK も復元クロックから作っているので、<b>refclk が無い、または RX リセットが完了していない(<code>rx_fsm_reset_done = 0</code>)間は SYSCLK が止まり、読み出し系と SiTCP(ping・TCP 接続を含む)は動きません</b>。PC からの接続は、refclk を入れて LD1 が点灯してから行ってください。</div>
 
 <h2>4. GTP の設定</h2>
 <table>
@@ -154,7 +181,7 @@ RXUSRCLK   = 660 Mbps / 20 bit                  = 33 MHz
   <tr><td>カンマ検出・8b10b</td><td>なし(64b66b はファブリック側で扱う)</td></tr>
   <tr><td>極性</td><td>RXPOLARITY を VIO から制御(P/N 入れ替え配線の救済)</td></tr>
   <tr><td>TX</td><td><b>有効</b>(使用しない。データ 0 固定、FMC DP0_C2M に出力)。不具合回避のため(下記)</td></tr>
-  <tr><td>DRP/System clock</td><td><b>50 MHz</b>(<code>STABLE_CLOCK_PERIOD = 20</code>)。sysclk から MMCM で作った clk50 を <code>sysclk_in</code> に入れる</td></tr>
+  <tr><td>DRP/System clock</td><td><b>50 MHz</b>(<code>STABLE_CLOCK_PERIOD = 20</code>)。osc から MMCM で作った clk50 を <code>sysclk_in</code> に入れる</td></tr>
   <tr><td>Shared Logic</td><td>コアに含める(GTPE2_COMMON はコア内)</td></tr>
   <tr><td>リセット</td><td>Wizard の TX/RX リセットFSM。<code>soft_reset_tx_in</code> と <code>soft_reset_rx_in</code> に同じ信号(CPU_RESET ボタン or VIO soft_reset or clk50 MMCM 未ロック)を入れる。TX を有効にすると PLL0 のリセットは TX 側 FSM が出すため。<code>dont_reset_on_data_error=1</code></td></tr>
 </table>
@@ -224,11 +251,53 @@ dsc_byte0 = data[7:0] … dsc_byte7 = data[63:56]</pre>
 </ul>
 
 <h3>5.5 復元クロック周波数カウンタ</h3>
-<p>sysclk で作った 1 秒ゲートの間に RXUSRCLK を数え、<code>rx_freq_hz</code> として VIO に出します。期待値は <b>33,000,000</b>。データ周波数のずれ(ppm)をここで確認できます(1 Hz 分解能 ≒ 0.03 ppm)。</p>
+<p>osc で作った 1 秒ゲートの間に RXUSRCLK を数え、<code>rx_freq_hz</code> として VIO に出します。期待値は <b>33,000,000</b>。データ周波数のずれ(ppm)をここで確認できます(1 Hz 分解能 ≒ 0.03 ppm)。</p>
 
 <h3>5.6 10 MHz クロック出力</h3>
 <p>MMCME2_BASE で 33 MHz × 30 = 990 MHz(VCO)を作り、÷99 で 10 MHz を得ます。ODDR(D1=1, D2=0)経由で Pmod JA1(AB22、LVCMOS33)へ出力します。MMCM は <code>rx_fsm_reset_done</code> が立つまでリセット、ODDR は MMCM ロックまでリセットされるので、未ロック時の出力は Low です。10 MHz は復元クロックに追従するため、データ側が +100 ppm なら出力も +100 ppm になります。</p>
 <div class="box">10 MHz を出すには refclk(105.6 MHz)が必須です。データ信号だけでは PLL0 がロックせず、出力は Low のままです。逆に、Wizard の RX リセットFSMは CDR のロックを確認せず一定時間(約 150 µs)待つだけなので、refclk があればデータが無くても(CDR が空回りした周波数で)10 MHz が出ます。<b>10 MHz が出ていることは CDR ロックの証明になりません。</b>ロックの確認には <code>rx_freq_hz</code> の安定と、LD5(<code>block_lock</code>)・LD4(<code>hdr_bad_per1024 = 0</code>)を使ってください。</div>
+
+<h3>5.7 ヘッダ選択と SYSCLK への乗せ換え</h3>
+<p>デスクランブラの出力から、ヘッダで選んだワードだけを FIFO <code>FIFO_rxclk_to_SYSCLK</code> に書き込み、132 MHz の SYSCLK ドメインへ渡します。</p>
+<pre>header_64b66b = {dsc_hdr[0], dsc_hdr[1]}   // 受信した順に左から並べたヘッダ
+wr_en = dsc_valid &amp;&amp; (header_sel == 0 ? header_64b66b == 2'b01 :   // valid
+                      header_sel == 1 ? header_64b66b == 2'b10 :   // unvalid
+                      header_sel == 2 ? header_64b66b == 01 or 10 : 0)</pre>
+<ul>
+  <li><b>ヘッダの呼び方:</b> 線路上で 0 → 1 の順に来るヘッダ(<code>header_64b66b = 01</code>、64b66b のデータブロック)を <b>valid</b>、1 → 0 の順(<code>10</code>)を <b>unvalid</b> と呼んでいます。</li>
+  <li><b><code>header_sel</code>:</b> VIO <code>probe_out3</code>(2 bit、初期値 0)。0 = valid のみ、1 = unvalid のみ、2 = 両方、3 = 何も書かない。</li>
+  <li><b>FIFO:</b> 64 bit × 32 段、独立クロック(分散 RAM)。書き込みは RXUSRCLK、読み出しは SYSCLK で、空でなければ毎クロック読み出します(<code>rd_en = ~empty</code>)。読み出したワードは <code>valid</code> 出力(<code>dataupdate</code>)とともに EventDataGenerator へ渡ります。書き込みは平均 10 M ワード/s 以下、読み出しは 132 MHz なので、あふれることはありません。</li>
+  <li><b>リセット:</b> <code>SYSCLK_rst = ~clk_wiz_SYSCLK の locked</code>。</li>
+</ul>
+
+<h3>5.8 イベントデータ生成(EventDataGenerator.v、Counter.v)</h3>
+<p>SYSCLK ドメインで、64 bit ワード 1 個を <b>9 バイトのイベント</b>にして、SiTCP の TCP 送信へ渡します。</p>
+<table>
+  <tr><th style="width:14%">バイト</th><th style="width:30%">内容</th><th>説明</th></tr>
+  <tr><td>0</td><td><code>{flag, trigger, Timestamp[5:0]}</code></td><td>flag = 1:直前にワードの欠落があった。trigger:Trigger 入力のレベル。Timestamp:ワード番号(6 bit、64 で一周)</td></tr>
+  <tr><td>1 〜 8</td><td><code>data[63:56]</code> 〜 <code>data[7:0]</code></td><td>デスクランブル済みデータ。MSB 側から送る(<code>dsc_byte7</code> 〜 <code>dsc_byte0</code> と同じ順)</td></tr>
+</table>
+<ul>
+  <li><b>Timestamp(Counter.v):</b> 7 bit カウンタで、FIFO からワードを 1 個読むごとに +1(イベントには下位 6 bit を使用)。欠落したワードでも進むので、Timestamp の飛びでも欠落が分かります。</li>
+  <li><b>Data_FIFO(72 bit × 16 段):</b> ワードが届いたとき、almost_full でなければイベントを書き込みます。almost_full のときはワードを捨て、次に書くイベントの flag を 1 にします。</li>
+  <li><b>TCP 未接続のとき:</b> 書き込みは <code>tcp_open_ack &amp; DataOn &amp; ~tcp_close_req</code> のときだけ有効です(<code>DataOn</code> は 1 固定)。PC が接続していない間のワードは捨てられます。</li>
+  <li><b>送出:</b> 状態機械が Data_FIFO から 1 イベントを読み、9 バイトを順に <code>DATA_FIFO_SiTCP</code>(8 bit × 65,536、Block RAM)へ書きます。この FIFO の残りが 16 バイトを切ると書き込みを待ちます。<code>DATA_FIFO_SiTCP</code> は SiTCP の <code>TCP_TX_FULL</code> が 0 の間、SiTCP の <code>TCP_TX_WR/TCP_TX_DATA</code> へ送り出します。</li>
+  <li><b>Trigger:</b> Pmod JB1(V9、LVCMOS33)。SYSCLK で 2 段同期化したレベルを、ワードを Data_FIFO に書く瞬間に取り込みます。ラッチはしていないので、ワードとワードの間だけ High になった短いパルスは記録されません。</li>
+  <li><b>データ量:</b> 1 ワード 9 バイト。<code>header_sel = 2</code>(全ワード)では 10 M ワード/s × 9 B = 90 MB/s で、Gigabit Ethernet の上限(約 120 MB/s)に近くなります。PC 側の受信が追いつかないと flag = 1 のイベントが出ます。</li>
+</ul>
+
+<h3>5.9 Network(Network.v、SiTCP)</h3>
+<table>
+  <tr><th style="width:28%">項目</th><th>設定</th></tr>
+  <tr><td>SiTCP</td><td><code>WRAP_SiTCP_GMII_XC7A_32K</code>(SiTCP_XC7A_32K_BBT_V100)。<code>CLK = SYSCLK</code>、<code>RST = SYSCLK_rst</code></td></tr>
+  <tr><td>IP アドレス</td><td><b>192.168.10.99</b>(<code>EXT_IP_ADDR</code>、EEPROM は使わない)</td></tr>
+  <tr><td>ポート</td><td>TCP <b>24</b>(データ)、RBCP(UDP)<b>4660</b></td></tr>
+  <tr><td>PHY</td><td>MDIO アドレス 1、1000BASE-T のみ(<code>GMII_1000M = 1</code>)。<code>ETH_RST</code> は SiTCP が出す PHY リセット</td></tr>
+  <tr><td>RGMII 受信</td><td><code>Ethernet_RX_SelectIO</code>(DDR 入力、RXD[3:0]+RXDV、LVCMOS25、BUFIO/BUFR)で 125 MHz の両エッジを取り込み、SFD(1101)の位置から上位・下位 4 bit の組み合わせを決めて 8 bit GMII に戻す</td></tr>
+  <tr><td>RGMII 送信</td><td>SiTCP の 8 bit GMII 出力(125 MHz)を 250 MHz で 4 bit ずつ切り替え、250 MHz の立ち下がりで IOB のフリップフロップから出力。<code>ETH_GTXCLK</code> は 125 MHz を ODDR(D1=0, D2=1)で出し、データの変化点から 2 ns(90°)ずらす</td></tr>
+  <tr><td>TCP 切断</td><td><code>TCP_CLOSE_ACK = TCP_CLOSE_REQ</code>(PC が切断したらすぐ閉じる)</td></tr>
+  <tr><td>TCP 受信・RBCP</td><td>TCP 受信データは使わない。RBCP の信号は <code>rx_cdr_top</code> まで出しているが、レジスタは未実装(10 章)</td></tr>
+</table>
 
 <h2>6. ピン配置</h2>
 <table>
@@ -236,10 +305,17 @@ dsc_byte0 = data[7:0] … dsc_byte7 = data[63:56]</pre>
   <tr><td>rxp / rxn</td><td>D9 / C9</td><td>GTP RX</td><td>FMC DP0_M2C(MGTPRX3_216)</td></tr>
   <tr><td>txp / txn</td><td>D7 / C7</td><td>GTP TX</td><td>FMC DP0_C2M(MGTPTX3_216)。未使用(データ 0 固定)。チャネル LOC から自動配置</td></tr>
   <tr><td>refclk_p / refclk_n</td><td>F10 / E10</td><td>GTP REFCLK</td><td>FMC GBTCLK0_M2C(MGTREFCLK1_216)</td></tr>
-  <tr><td>sysclk</td><td>R4</td><td>LVCMOS33</td><td>100 MHz 発振器</td></tr>
+  <tr><td>osc</td><td>R4</td><td>LVCMOS33</td><td>100 MHz 発振器</td></tr>
   <tr><td>cpu_resetn</td><td>G4</td><td>LVCMOS15</td><td>CPU_RESET ボタン(負論理)</td></tr>
   <tr><td>clk10_out</td><td>AB22</td><td>LVCMOS33, FAST, 12 mA</td><td>Pmod JA1</td></tr>
+  <tr><td>Trigger</td><td>V9</td><td>LVCMOS33</td><td>Pmod JB1(入力、非同期)</td></tr>
   <tr><td>led[7:0]</td><td>T14 T15 T16 U16 V15 W16 W15 Y13</td><td>LVCMOS25</td><td>LD0〜LD7</td></tr>
+  <tr><td>ETH_RXD[3:0]</td><td>AB16 AA15 AB15 AB11</td><td>LVCMOS25</td><td rowspan="6">Ethernet PHY(RGMII)</td></tr>
+  <tr><td>ETH_RXDV / ETH_RXCLK</td><td>W10 / V13</td><td>LVCMOS25</td></tr>
+  <tr><td>ETH_TXD[3:0]</td><td>Y12 W12 W11 Y11</td><td>LVCMOS25</td></tr>
+  <tr><td>ETH_TXEN / ETH_GTXCLK</td><td>V10 / AA14</td><td>LVCMOS25</td></tr>
+  <tr><td>ETH_MDC / ETH_MDIO</td><td>AA16 / Y16</td><td>LVCMOS25</td></tr>
+  <tr><td>ETH_RST</td><td>U7</td><td>LVCMOS33</td></tr>
 </table>
 
 <h2>7. デバッグ機能と使い方</h2>
@@ -253,10 +329,10 @@ dsc_byte0 = data[7:0] … dsc_byte7 = data[63:56]</pre>
   <tr><td>LD4</td><td>hdr_bad_per1024 == 0</td><td>66 bit 境界が合い、直近 1024 ワードのヘッダがすべて正常</td></tr>
   <tr><td>LD5</td><td>block_lock</td><td>64b66b ブロックロック成立(66 bit 境界が自動で合った)</td></tr>
   <tr><td>LD6</td><td>RXUSRCLK ハートビート</td><td>約 1 Hz で点滅(復元クロックが動作)</td></tr>
-  <tr><td>LD7</td><td>sysclk ハートビート</td><td>約 0.75 Hz で点滅</td></tr>
+  <tr><td>LD7</td><td>osc ハートビート</td><td>約 0.75 Hz で点滅</td></tr>
 </table>
 
-<h3>7.2 VIO(vio_ctrl、sysclk ドメイン)</h3>
+<h3>7.2 VIO(vio_ctrl、osc ドメイン)</h3>
 <div class="two"><div>
 <table>
   <tr><th colspan="2">入力(観測)</th></tr>
@@ -275,6 +351,7 @@ dsc_byte0 = data[7:0] … dsc_byte7 = data[63:56]</pre>
   <tr><td>probe_out0</td><td>soft_reset(1 で TX/RX リセット。PLL0 もリセットされる)</td></tr>
   <tr><td>probe_out1</td><td>rxpolarity(1 で P/N 反転)</td></tr>
   <tr><td>probe_out2</td><td>手動 slip(0→1 の立ち上がりで 1 bit スリップ。通常は不要)</td></tr>
+  <tr><td>probe_out3[1:0]</td><td>header_sel(SiTCP で送るワード。0 = valid(01)、1 = unvalid(10)、2 = 両方、3 = なし。5.7 節)。RXUSRCLK 側で同期化せずに使う(準静的)</td></tr>
 </table></div></div>
 
 <h3>7.3 ILA(ila_rx、RXUSRCLK 33 MHz、深さ 4096)</h3>
@@ -301,19 +378,22 @@ dsc_byte0 = data[7:0] … dsc_byte7 = data[63:56]</pre>
   <li>ILA で <code>word66</code> を取得し、ヘッダ <code>[1:0]</code> が 01 / 10 であることを確認する。</li>
   <li>ILA の条件を <code>dsc_valid == 1</code> にして <code>dsc_byte7〜dsc_byte0</code> を取得し、ASIC が送っているデータ(期待するパターン)と一致することを確認する。値がランダムに見える場合は、スクランブラの順番が違う可能性があるので、<code>DSC_SCR_ORDER=1</code> で作り直して確認する(5.3 節)。</li>
   <li>Pmod JA1 の 10 MHz をオシロスコープや周波数カウンタで確認する。</li>
+  <li><b>SiTCP での読み出し:</b> PC の IP アドレスを 192.168.10.x(99 以外)にして Gigabit Ethernet で接続し、<code>ping 192.168.10.99</code> が通ることを確認する(LD1 点灯後でないと応答しない。3章)。</li>
+  <li>VIO の <code>header_sel</code> で送るワードを選び、PC から TCP ポート 24 に接続して受信する。9 バイトごとに区切り、1 バイト目の Timestamp が 1 ずつ増えること(flag = 0)、2〜9 バイト目が ILA の <code>dsc_byte7〜dsc_byte0</code> と同じ形式であることを確認する。</li>
 </ol>
 
 <h2>8. シミュレーション</h2>
 <p>Vivado の xsim でスタンドアロンに実行します。<code>sim/run_sim.sh</code> だけで全テストが走ります(数分程度)。</p>
 <pre>sim/run_sim.sh                 # 全テスト
 sim/run_sim.sh gearbox         # ギアボックス単体
-sim/run_sim.sh top 200 0 0     # システム試験(PPM=200, P/N 反転なし, SCR_ORDER=0)
+sim/run_sim.sh top 200 0 0 2   # システム試験(PPM=200, P/N 反転なし, SCR_ORDER=0, HDR_SEL=2)
 # VIVADO_BIN 環境変数で Vivado のパスを変更可(既定: /home/hamada/Vivado/2025.1/Vivado/bin)</pre>
 <table>
   <tr><th style="width:30%">ファイル</th><th>内容</th></tr>
   <tr><td><code>sim/tb_gearbox.v</code></td><td>ギアボックス単体試験。擬似乱数ストリームを入れ、スリップ 5 回を含めて全ビットを照合</td></tr>
-  <tr><td><code>sim/tb_rx_cdr_top.v</code></td><td>システム試験。擬似 ASIC 送信器(64b66b、カウンタを x<sup>58</sup>+x<sup>39</sup>+1 でスクランブル、ペイロードは MSB ファースト)→ rx_cdr_top。パラメータ PPM / SWAP_PN / SCR_ORDER(ASIC のスクランブラの順番。DUT の DSC_SCR_ORDER にも同じ値を渡す)</td></tr>
+  <tr><td><code>sim/tb_rx_cdr_top.v</code></td><td>システム試験。擬似 ASIC 送信器(64b66b、カウンタを x<sup>58</sup>+x<sup>39</sup>+1 でスクランブル、ペイロードは MSB ファースト)→ rx_cdr_top。パラメータ PPM / SWAP_PN / SCR_ORDER(ASIC のスクランブラの順番。DUT の DSC_SCR_ORDER にも同じ値を渡す)/ HDR_SEL(<code>header_sel</code> に force する値)</td></tr>
   <tr><td><code>sim/gtp_rx_bfm.v</code></td><td>GTP Wizard コアと同じポートを持つ振る舞いモデル(理想 CDR + 20 bit デシリアライザ)。TX のポートは定数出力</td></tr>
+  <tr><td><code>sim/network_stub.v</code></td><td><code>Network</code> と同じポートを持つスタブ。SiTCP の <code>.ngc</code> は xsim で扱えないため置き換える。TCP は常に接続中・送信 FIFO は常に空き、RBCP と Ethernet のピンは停止</td></tr>
   <tr><td><code>sim/run_sim.sh</code></td><td>コンパイル・実行スクリプト(作業ディレクトリ <code>sim/work/</code>)</td></tr>
 </table>
 <h3>8.1 システム試験の流れ</h3>
@@ -323,29 +403,34 @@ sim/run_sim.sh top 200 0 0     # システム試験(PPM=200, P/N 反転なし, S
   <li>ロック後に 300 ワードをテストベンチ側でデスクランブルし、カウンタが 1 ずつ増えることを確認する。</li>
   <li>FPGA 内の <code>hdr_bad_per1024</code> が 0 になることを確認する。</li>
   <li>FPGA 内のデスクランブラ出力 <code>{dsc_byte7 … dsc_byte0}</code> が、<code>dsc_valid</code> のたびに送信カウンタと一致して 1 ずつ増えることを確認する(300 ワード以上、誤り 0)。</li>
-  <li>RXUSRCLK と clk10_out の周期を測定し、最後に LD4・LD5 の点灯とロック維持を確認する。</li>
+  <li>RXUSRCLK と clk10_out の周期を測定し、LD4・LD5 の点灯とロック維持を確認する。</li>
+  <li>EventDataGenerator の出力(<code>tcp_tx_wr</code> / <code>tcp_tx_data</code>)を 9 バイトずつ組み立て、200 イベント以上について次を確認する。データが HDR_SEL で選ばれるワードだけで、送信カウンタの順に並ぶこと。Timestamp が 1 ずつ増えること。テストベンチが途中で High にした Trigger が、連続した 1 か所の trigger = 1 のイベントとして現れること。</li>
 </ol>
+<p>擬似 ASIC はカウンタの下位 3 bit が 0 のワード(8 ワードに 1 回)だけ線路上のヘッダを <code>01</code>(valid)にし、残りを <code>10</code>(unvalid)にしています。そのため HDR_SEL = 0 のイベント数は全体の約 1/8 になります。</p>
 <h3>8.2 結果</h3>
 <table>
   <tr><th>テスト</th><th>結果</th><th>詳細</th></tr>
   <tr><td>ギアボックス単体</td><td class="pass">PASS</td><td>出力 117 ワード、スリップ 5 回、ビット誤り 0</td></tr>
-  <tr><td>システム PPM=0</td><td class="pass">PASS</td><td>自動スリップ 53 回でブロックロック(RX リセット完了から約 22 µs)、300 ワード誤り 0、hdr_bad=0、FPGA 内デスクランブラ 1,851 ワード誤り 0、LD4/LD5 点灯、RXUSRCLK 30.303 ns、clk10 100.000 ns</td></tr>
-  <tr><td>システム PPM=+200</td><td class="pass">PASS</td><td>自動スリップ 53 回でロック、デスクランブラ誤り 0、RXUSRCLK 30.297 ns、clk10 99.980 ns(データ側に追従)</td></tr>
-  <tr><td>システム P/N 反転</td><td class="pass">PASS</td><td>rxpolarity=1 で正常受信、自動スリップ 53 回でロック、デスクランブラ誤り 0</td></tr>
-  <tr><td>システム SCR_ORDER=1</td><td class="pass">PASS</td><td>ワードの bit0 から順にスクランブルする ASIC を模擬。DSC_SCR_ORDER=1 でデスクランブラ 1,835 ワード誤り 0</td></tr>
+  <tr><td>システム PPM=0</td><td class="pass">PASS</td><td>自動スリップ 53 回でブロックロック(RX リセット完了から約 22 µs)、300 ワード誤り 0、hdr_bad=0、FPGA 内デスクランブラ 1,852 ワード誤り 0、LD4/LD5 点灯、RXUSRCLK 30.303 ns、clk10 100.000 ns。イベント 231 個(HDR_SEL=0)、データ・Timestamp 誤り 0、Trigger 50 イベント(1 か所)</td></tr>
+  <tr><td>システム PPM=+200</td><td class="pass">PASS</td><td>自動スリップ 53 回でロック、デスクランブラ誤り 0、RXUSRCLK 30.297 ns、clk10 99.980 ns(データ側に追従)。イベント 231 個、誤り 0</td></tr>
+  <tr><td>システム P/N 反転</td><td class="pass">PASS</td><td>rxpolarity=1 で正常受信、自動スリップ 53 回でロック、デスクランブラ誤り 0。イベント 231 個、誤り 0</td></tr>
+  <tr><td>システム SCR_ORDER=1</td><td class="pass">PASS</td><td>ワードの bit0 から順にスクランブルする ASIC を模擬。DSC_SCR_ORDER=1 でデスクランブラ 1,836 ワード誤り 0。イベント 229 個、誤り 0</td></tr>
+  <tr><td>システム HDR_SEL=1</td><td class="pass">PASS</td><td>unvalid(10)のワードのみ。イベント 1,619 個、データ・Timestamp 誤り 0、欠落 0</td></tr>
+  <tr><td>システム HDR_SEL=2</td><td class="pass">PASS</td><td>全ワード(10 M ワード/s)。イベント 1,850 個(= 231 + 1,619)、誤り 0、欠落(flag = 1)0</td></tr>
 </table>
-<div class="warn"><b>制約:</b> Vivado の GTPE2 シミュレーションモデル(暗号化)では、Wizard の RX リセットシーケンス(量産シリコン向け補正 <code>gtrxreset_seq</code> を含む)が完了せず RXRESETDONE が出ないため、システム試験では GTP を振る舞いモデルに置き換えています。GTP より後段の自作ロジックはすべて検証済みですが、<b>アナログの CDR 性能と Wizard のリセット動作は実機で確認する必要があります。</b>実際に、4章の PLL0RESET 未接続は振る舞いモデルでは再現せず、実機で見つかりました。</div>
+<div class="warn"><b>制約:</b> Vivado の GTPE2 シミュレーションモデル(暗号化)では、Wizard の RX リセットシーケンス(量産シリコン向け補正 <code>gtrxreset_seq</code> を含む)が完了せず RXRESETDONE が出ないため、システム試験では GTP を振る舞いモデルに置き換えています。GTP より後段の自作ロジックはすべて検証済みですが、<b>アナログの CDR 性能と Wizard のリセット動作は実機で確認する必要があります。</b>実際に、4章の PLL0RESET 未接続は振る舞いモデルでは再現せず、実機で見つかりました。同様に、SiTCP と RGMII(<code>Network.v</code>)はスタブに置き換えているので、<b>Ethernet 側の動作も実機で確認が必要です</b>。また、擬似 ASIC の信号は理想的なデジタル信号(ジッタ・ノイズ・ISI なし)なので、実機で見えているヘッダのビット誤りは再現しません。</div>
 
 <h2>9. 実装結果</h2>
 <table>
   <tr><th>項目</th><th>値</th></tr>
-  <tr><td>タイミング</td><td>WNS +1.767 ns / WHS +0.029 ns(すべて満足)</td></tr>
-  <tr><td>Slice LUT</td><td>5,606 / 133,800(4.2 %)</td></tr>
-  <tr><td>Slice Register</td><td>8,388 / 267,600(3.1 %)</td></tr>
-  <tr><td>Block RAM</td><td>17.5 / 365(ILA)</td></tr>
-  <tr><td>GTPE2_CHANNEL / MMCM / BUFG</td><td>1 / 4、2 / 10(clk50、clk10)、6 / 32</td></tr>
-  <tr><td>生成物</td><td><code>vivado/rx_cdr.runs/impl_1/rx_cdr_top.bit</code>、<code>rx_cdr_top.ltx</code></td></tr>
+  <tr><td>タイミング</td><td>WNS <b>−0.053 ns</b>(2 パス)/ WHS +0.024 ns。違反は RGMII 送信の出力段だけ(下記)。それ以外はすべて満足</td></tr>
+  <tr><td>Slice LUT</td><td>9,002 / 133,800(6.7 %)</td></tr>
+  <tr><td>Slice Register</td><td>12,923 / 267,600(4.8 %)</td></tr>
+  <tr><td>Block RAM</td><td>45 / 365(12.3 %。ILA、DATA_FIFO_SiTCP など)</td></tr>
+  <tr><td>GTPE2_CHANNEL / MMCM / BUFG / BUFR</td><td>1 / 4、4 / 10(clk50、clk10、SYSCLK、Ethernet TX)、11 / 32、1 / 40</td></tr>
+  <tr><td>生成物</td><td><code>vivado/rx_cdr.runs/impl_1/rx_cdr_top.bit</code>、<code>rx_cdr_top.ltx</code>(2026-11-04)</td></tr>
 </table>
+<div class="warn"><b>タイミング違反について(了承済み):</b> <code>Network/ethTxd_reg[*]</code>(250 MHz の立ち上がり)→ <code>Network/orEthTxd_reg[*]</code>(250 MHz の立ち下がり、IOB)のパスで、使える時間が半周期 2 ns しかなく、IOB フリップフロップのセットアップ(約 1 ns)のために 0.05 ns 足りません。2 つのフリップフロップはすでに隣接して配置されていて、配置配線では改善できません。違反量が小さいため、このまま使うことにしています。根本的に直す場合は、250 MHz の 4 bit 切り替えをやめ、125 MHz の ODDR で TXD/TXEN を出し、GTXCLK を 90° ずらした 125 MHz で出す構成にします。</div>
 
 <h2>10. 注意事項</h2>
 <ul>
@@ -355,6 +440,9 @@ sim/run_sim.sh top 200 0 0     # システム試験(PPM=200, P/N 反転なし, S
   <li><b>周波数差:</b> CDR の追従範囲(目安 ±200 ppm)を超えるとデータが取れません。ASIC と FG を同じリファレンスに同期させてください。<code>rx_freq_hz</code> でずれを確認できます。</li>
   <li><b>入力信号:</b> データ入力は約 750 mVpp 差動、AC カップル済みで GTP の入力範囲内です。</li>
   <li><b>デスクランブル:</b> FPGA 内でデスクランブルし、<code>dsc_byte0〜7</code> として ILA で見られます(5.3 節)。ASIC のスクランブラの順番は未確認のため、既定は「受信の順番」(<code>DSC_SCR_ORDER=0</code>)です。実機で期待値と一致しない場合は <code>DSC_SCR_ORDER=1</code> を試してください。PC 側で確かめる場合の参照実装は <code>sim/tb_rx_cdr_top.v</code> の <code>descramble</code> 関数にあります。</li>
+  <li><b>SiTCP と SYSCLK:</b> SiTCP は復元クロックから作った SYSCLK で動くので、refclk が無いときや GTP をリセットしている間は Ethernet も止まり、TCP 接続は切れます(3章)。</li>
+  <li><b>要確認:SiTCP のクロック周波数パラメータ:</b> <code>Network.v</code> で <code>WRAP_SiTCP_GMII_XC7A_32K #(50)</code>(システムクロック 50 MHz)と指定していますが、実際の SYSCLK は 132 MHz です。SiTCP 内部の時間(タイムアウト、MDIO の速度など)が想定と変わる可能性があります。</li>
+  <li><b>要確認:RBCP:</b> <code>rbcp_rd</code> と <code>rbcp_ack</code> がどこからも駆動されていません。RBCP を使わない場合は 0 に固定するのが安全です。</li>
 </ul>
 
 </body>

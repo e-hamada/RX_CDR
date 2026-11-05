@@ -30,6 +30,7 @@ compile_top() {
         "$ROOT/src/Counter.v" \
         "$ROOT/src/EventDataGenerator.v" \
         "$ROOT/src/rx_cdr_top.v" \
+        "$ROOT/sim/network_stub.v" \
         "$ROOT/sim/gtp_rx_bfm.v" \
         "$ROOT/ip/vio_ctrl/sim/vio_ctrl.v" \
         "$ROOT/ip/ila_rx/sim/ila_rx.v" \

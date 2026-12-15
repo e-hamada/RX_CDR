@@ -34,7 +34,7 @@
 <body>
 
 <h1>RX CDR ファームウェア説明書</h1>
-<div class="meta">Nexys Video (XC7A200T-1SBG484C) + HiTech FMC SMA モジュール ／ 660 Mbps GTP 受信・CDR 試験用 ／ 2026-10-08(2026-10-23 改訂:GT Wizard の PLL0 リセット未接続を修正 ／ 2026-10-26 改訂:Wizard の不具合を設定で回避(TX 有効・DRP 50 MHz)、64b66b ブロックロック、デスクランブラとデスクランブル済みバイトの ILA 観測を追加 ／ 2026-11-05 改訂:SiTCP(Gigabit Ethernet)によるデータ読み出し、Trigger 入力、ヘッダ選択を追加。sysclk を osc に改名)<br>
+<div class="meta">Nexys Video (XC7A200T-1SBG484C) + HiTech FMC SMA モジュール ／ 660 Mbps GTP 受信・CDR 試験用 ／ 2026-10-08(2026-10-23 改訂:GT Wizard の PLL0 リセット未接続を修正 ／ 2026-10-26 改訂:Wizard の不具合を設定で回避(TX 有効・DRP 50 MHz)、64b66b ブロックロック、デスクランブラとデスクランブル済みバイトの ILA 観測を追加 ／ 2026-11-05 改訂:SiTCP(Gigabit Ethernet)によるデータ読み出し、Trigger 入力、ヘッダ選択を追加。sysclk を osc に改名 ／ 2026-12-15 改訂:RBCP レジスタ(Control)を追加、SiTCP ライブラリを差し替え(MAC アドレス内蔵)、SiTCP のクロック指定を 132 MHz に修正、IP アドレスを 192.168.10.17 に変更、DATA_FIFO_SiTCP を 131,072 段に拡張、SiTCP のタイミング制約を見直し)<br>
 プロジェクト: <code>firmware/RX_CDR/RX_CDR</code> ／ Vivado 2025.1</div>
 
 <h2>1. 概要</h2>
@@ -137,9 +137,11 @@
   <tr><td><code>src/Counter.v</code></td><td>タイムスタンプ(7 bit、FIFO から 1 ワード読むごとに +1)</td></tr>
   <tr><td><code>src/EventDataGenerator.v</code></td><td>64 bit ワードをイベント(9 バイト)にして SiTCP の TCP 送信 FIFO へ書く(5.8 節)</td></tr>
   <tr><td><code>src/Network.v</code></td><td>SiTCP と RGMII インタフェース(5.9 節)</td></tr>
-  <tr><td><code>src/XC7ASiTCPlib32k_10V/</code></td><td>SiTCP ライブラリ(<code>.ngc</code> ネットリストとラッパ)</td></tr>
-  <tr><td><code>constrs/rx_cdr.xdc</code></td><td>ピン配置、クロック、GTP LOC、非同期クロックグループ、SiTCP のタイミング例外</td></tr>
-  <tr><td><code>constrs/debug.xdc</code></td><td>dbg_hub を osc に接続(実装時のみ)</td></tr>
+  <tr><td><code>src/Control.v</code></td><td>RBCP レジスタのまとめ(<code>rbcp_write</code> と <code>rbcp_read</code> を接続、5.10 節)</td></tr>
+  <tr><td><code>src/rbcp_write.v</code>, <code>src/rbcp_read.v</code></td><td>RBCP のレジスタ書き込みと読み出し(5.10 節)</td></tr>
+  <tr><td><code>src/SiTCP_XC7A_32K_BBT_V100_8_7CF098010920_8_7CF098010978/</code></td><td>SiTCP ライブラリ(<code>.ngc</code> ネットリストとラッパ)。MAC アドレスを内蔵し、<code>MAC_SELECT</code> で選ぶ</td></tr>
+  <tr><td><code>constrs/rx_cdr.xdc</code></td><td>ピン配置、クロック、GTP LOC、非同期クロックグループ、SiTCP のタイミング例外(SiTCP 内部の CDC は <code>set_max_delay -datapath_only 6.076</code>、SYSCLK → Ethernet のクロックは false path)、dbg_hub の設定</td></tr>
+  <tr><td><code>constrs/debug.xdc</code></td><td>空(dbg_hub の設定は <code>rx_cdr.xdc</code> に移動)</td></tr>
   <tr><td><code>ip/gtp_rx</code>, <code>ip/ila_rx</code>, <code>ip/vio_ctrl</code></td><td>GT Wizard、ILA、VIO の各IP</td></tr>
   <tr><td><code>ip/clk_wiz_SYSCLK</code></td><td>RXUSRCLK 33 MHz → SYSCLK 132 MHz(MMCM)</td></tr>
   <tr><td><code>ip/FIFO_rxclk_to_SYSCLK</code>, <code>ip/Data_FIFO</code>, <code>ip/DATA_FIFO_SiTCP</code></td><td>読み出し系の FIFO(5.7・5.8 節)</td></tr>
@@ -281,7 +283,7 @@ wr_en = dsc_valid &amp;&amp; (header_sel == 0 ? header_64b66b == 2'b01 :   // va
   <li><b>Timestamp(Counter.v):</b> 7 bit カウンタで、FIFO からワードを 1 個読むごとに +1(イベントには下位 6 bit を使用)。欠落したワードでも進むので、Timestamp の飛びでも欠落が分かります。</li>
   <li><b>Data_FIFO(72 bit × 16 段):</b> ワードが届いたとき、almost_full でなければイベントを書き込みます。almost_full のときはワードを捨て、次に書くイベントの flag を 1 にします。</li>
   <li><b>TCP 未接続のとき:</b> 書き込みは <code>tcp_open_ack &amp; DataOn &amp; ~tcp_close_req</code> のときだけ有効です(<code>DataOn</code> は 1 固定)。PC が接続していない間のワードは捨てられます。</li>
-  <li><b>送出:</b> 状態機械が Data_FIFO から 1 イベントを読み、9 バイトを順に <code>DATA_FIFO_SiTCP</code>(8 bit × 65,536、Block RAM)へ書きます。この FIFO の残りが 16 バイトを切ると書き込みを待ちます。<code>DATA_FIFO_SiTCP</code> は SiTCP の <code>TCP_TX_FULL</code> が 0 の間、SiTCP の <code>TCP_TX_WR/TCP_TX_DATA</code> へ送り出します。</li>
+  <li><b>送出:</b> 状態機械が Data_FIFO から 1 イベントを読み、9 バイトを順に <code>DATA_FIFO_SiTCP</code>(8 bit × 131,072、Block RAM)へ書きます。この FIFO の <code>prog_full</code>(131,056 バイト以上で 1)が立っている間は書き込みを待ちます。<code>DATA_FIFO_SiTCP</code> は SiTCP の <code>TCP_TX_FULL</code> が 0 の間、SiTCP の <code>TCP_TX_WR/TCP_TX_DATA</code> へ送り出します。</li>
   <li><b>Trigger:</b> Pmod JB1(V9、LVCMOS33)。SYSCLK で 2 段同期化したレベルを、ワードを Data_FIFO に書く瞬間に取り込みます。ラッチはしていないので、ワードとワードの間だけ High になった短いパルスは記録されません。</li>
   <li><b>データ量:</b> 1 ワード 9 バイト。<code>header_sel = 2</code>(全ワード)では 10 M ワード/s × 9 B = 90 MB/s で、Gigabit Ethernet の上限(約 120 MB/s)に近くなります。PC 側の受信が追いつかないと flag = 1 のイベントが出ます。</li>
 </ul>
@@ -289,15 +291,40 @@ wr_en = dsc_valid &amp;&amp; (header_sel == 0 ? header_64b66b == 2'b01 :   // va
 <h3>5.9 Network(Network.v、SiTCP)</h3>
 <table>
   <tr><th style="width:28%">項目</th><th>設定</th></tr>
-  <tr><td>SiTCP</td><td><code>WRAP_SiTCP_GMII_XC7A_32K</code>(SiTCP_XC7A_32K_BBT_V100)。<code>CLK = SYSCLK</code>、<code>RST = SYSCLK_rst</code></td></tr>
-  <tr><td>IP アドレス</td><td><b>192.168.10.99</b>(<code>EXT_IP_ADDR</code>、EEPROM は使わない)</td></tr>
+  <tr><td>SiTCP</td><td><code>WRAP_SiTCP_GMII_XC7A_32K #(132)</code>(SiTCP_XC7A_32K_BBT_V100、システムクロック 132 MHz を指定)。<code>CLK = SYSCLK</code>、<code>RST = SYSCLK_rst</code></td></tr>
+  <tr><td>IP アドレス</td><td><b>192.168.10.17</b>(<code>EXT_IP_ADDR</code>、EEPROM は使わない)</td></tr>
+  <tr><td>MAC アドレス</td><td>ライブラリに内蔵(7C:F0:98:01:09:20〜27、7C:F0:98:01:09:78〜7F)。<code>MAC_SELECT = 1</code> で選択</td></tr>
   <tr><td>ポート</td><td>TCP <b>24</b>(データ)、RBCP(UDP)<b>4660</b></td></tr>
   <tr><td>PHY</td><td>MDIO アドレス 1、1000BASE-T のみ(<code>GMII_1000M = 1</code>)。<code>ETH_RST</code> は SiTCP が出す PHY リセット</td></tr>
   <tr><td>RGMII 受信</td><td><code>Ethernet_RX_SelectIO</code>(DDR 入力、RXD[3:0]+RXDV、LVCMOS25、BUFIO/BUFR)で 125 MHz の両エッジを取り込み、SFD(1101)の位置から上位・下位 4 bit の組み合わせを決めて 8 bit GMII に戻す</td></tr>
   <tr><td>RGMII 送信</td><td>SiTCP の 8 bit GMII 出力(125 MHz)を 250 MHz で 4 bit ずつ切り替え、250 MHz の立ち下がりで IOB のフリップフロップから出力。<code>ETH_GTXCLK</code> は 125 MHz を ODDR(D1=0, D2=1)で出し、データの変化点から 2 ns(90°)ずらす</td></tr>
   <tr><td>TCP 切断</td><td><code>TCP_CLOSE_ACK = TCP_CLOSE_REQ</code>(PC が切断したらすぐ閉じる)</td></tr>
-  <tr><td>TCP 受信・RBCP</td><td>TCP 受信データは使わない。RBCP の信号は <code>rx_cdr_top</code> まで出しているが、レジスタは未実装(10 章)</td></tr>
+  <tr><td>TCP 受信・RBCP</td><td>TCP 受信データは使わない。RBCP は <code>Control</code> のレジスタにつながる(5.10 節)</td></tr>
 </table>
+
+<h3>5.10 RBCP レジスタ(Control.v、rbcp_write.v、rbcp_read.v)</h3>
+<p>PC から RBCP(UDP 4660)でレジスタを読み書きできます。SYSCLK ドメインで動きます。</p>
+<table>
+  <tr><th style="width:16%">アドレス</th><th style="width:26%">レジスタ</th><th>内容</th></tr>
+  <tr><td>0x01</td><td>DataOn [0]</td><td>データ送信の ON/OFF(未接続。下記)</td></tr>
+  <tr><td>0x02</td><td>TX_cont_start</td><td>0x01 を書くと 1 クロックのパルス(未接続)</td></tr>
+  <tr><td>0x03</td><td>num_ASD [7:0]</td><td>未接続</td></tr>
+  <tr><td>0x04 / 0x05</td><td>SSB_TX [2:0] / SSB_AC [2:0]</td><td>未接続</td></tr>
+  <tr><td>0x09</td><td>(SPI start)</td><td>書き込みに応答するだけで、動作はしない</td></tr>
+  <tr><td>0x10</td><td>SyncHeader_sel [0]</td><td>未接続</td></tr>
+  <tr><td>0x11 / 0x12</td><td>AFE_RST [0] / TPIN [0]</td><td>未接続</td></tr>
+  <tr><td>0x20〜0x25</td><td>SPI_write_data [47:0]</td><td>0x20 が下位バイト。未接続</td></tr>
+  <tr><td>0x26 / 0x27</td><td>Trigger_Delay [9:8] / [7:0]</td><td>未接続</td></tr>
+  <tr><td>0x28 / 0x29</td><td>Window_Size [9:8] / [7:0]</td><td>未接続</td></tr>
+  <tr><td>0x2A</td><td>Trigger_en [0]</td><td>書き込みのみ。未接続</td></tr>
+  <tr><td>256〜511(0x100〜0x1FF)</td><td>TX_data [2047:0]</td><td>256 が下位バイト。未接続</td></tr>
+</table>
+<div class="warn"><b>現状の制限:</b>
+<ul>
+  <li>レジスタはまだどこにもつながっていません。<code>Trigger_Delay</code> と <code>Window_Size</code> は EventDataGenerator に入っておらず、<code>DataOn</code> は <code>rx_cdr_top</code> 内で 1 固定のままです。書いても読み出し動作は変わりません。</li>
+  <li><code>Control</code> の <code>RST</code> には、宣言していない <code>SYS_RST</code>(どこからも駆動されない暗黙の wire)がつながっているため、リセットはかかりません。電源投入直後の値は合成時の初期値になります。</li>
+  <li>読み出し(<code>rbcp_read</code>)は書き込みとアドレスが一部ずれています。0x27 は Trigger_Delay [7:0]、0x28 は Window_Size [7:0] を返し、Window_Size [9:8] と 0x29・0x2A は読めません。</li>
+</ul></div>
 
 <h2>6. ピン配置</h2>
 <table>
@@ -378,7 +405,7 @@ wr_en = dsc_valid &amp;&amp; (header_sel == 0 ? header_64b66b == 2'b01 :   // va
   <li>ILA で <code>word66</code> を取得し、ヘッダ <code>[1:0]</code> が 01 / 10 であることを確認する。</li>
   <li>ILA の条件を <code>dsc_valid == 1</code> にして <code>dsc_byte7〜dsc_byte0</code> を取得し、ASIC が送っているデータ(期待するパターン)と一致することを確認する。値がランダムに見える場合は、スクランブラの順番が違う可能性があるので、<code>DSC_SCR_ORDER=1</code> で作り直して確認する(5.3 節)。</li>
   <li>Pmod JA1 の 10 MHz をオシロスコープや周波数カウンタで確認する。</li>
-  <li><b>SiTCP での読み出し:</b> PC の IP アドレスを 192.168.10.x(99 以外)にして Gigabit Ethernet で接続し、<code>ping 192.168.10.99</code> が通ることを確認する(LD1 点灯後でないと応答しない。3章)。</li>
+  <li><b>SiTCP での読み出し:</b> PC の IP アドレスを 192.168.10.x(17 以外)にして Gigabit Ethernet で接続し、<code>ping 192.168.10.17</code> が通ることを確認する(LD1 点灯後でないと応答しない。3章)。</li>
   <li>VIO の <code>header_sel</code> で送るワードを選び、PC から TCP ポート 24 に接続して受信する。9 バイトごとに区切り、1 バイト目の Timestamp が 1 ずつ増えること(flag = 0)、2〜9 バイト目が ILA の <code>dsc_byte7〜dsc_byte0</code> と同じ形式であることを確認する。</li>
 </ol>
 
@@ -421,6 +448,7 @@ sim/run_sim.sh top 200 0 0 2   # システム試験(PPM=200, P/N 反転なし, S
 <div class="warn"><b>制約:</b> Vivado の GTPE2 シミュレーションモデル(暗号化)では、Wizard の RX リセットシーケンス(量産シリコン向け補正 <code>gtrxreset_seq</code> を含む)が完了せず RXRESETDONE が出ないため、システム試験では GTP を振る舞いモデルに置き換えています。GTP より後段の自作ロジックはすべて検証済みですが、<b>アナログの CDR 性能と Wizard のリセット動作は実機で確認する必要があります。</b>実際に、4章の PLL0RESET 未接続は振る舞いモデルでは再現せず、実機で見つかりました。同様に、SiTCP と RGMII(<code>Network.v</code>)はスタブに置き換えているので、<b>Ethernet 側の動作も実機で確認が必要です</b>。また、擬似 ASIC の信号は理想的なデジタル信号(ジッタ・ノイズ・ISI なし)なので、実機で見えているヘッダのビット誤りは再現しません。</div>
 
 <h2>9. 実装結果</h2>
+<div class="warn">以下は 2026-11-04 時点(2026-12-15 の変更前)の結果です。今回の変更(RBCP レジスタ、DATA_FIFO_SiTCP の拡張、制約の見直し)の後は再実装していません。</div>
 <table>
   <tr><th>項目</th><th>値</th></tr>
   <tr><td>タイミング</td><td>WNS <b>−0.053 ns</b>(2 パス)/ WHS +0.024 ns。違反は RGMII 送信の出力段だけ(下記)。それ以外はすべて満足</td></tr>
@@ -441,8 +469,7 @@ sim/run_sim.sh top 200 0 0 2   # システム試験(PPM=200, P/N 反転なし, S
   <li><b>入力信号:</b> データ入力は約 750 mVpp 差動、AC カップル済みで GTP の入力範囲内です。</li>
   <li><b>デスクランブル:</b> FPGA 内でデスクランブルし、<code>dsc_byte0〜7</code> として ILA で見られます(5.3 節)。ASIC のスクランブラの順番は未確認のため、既定は「受信の順番」(<code>DSC_SCR_ORDER=0</code>)です。実機で期待値と一致しない場合は <code>DSC_SCR_ORDER=1</code> を試してください。PC 側で確かめる場合の参照実装は <code>sim/tb_rx_cdr_top.v</code> の <code>descramble</code> 関数にあります。</li>
   <li><b>SiTCP と SYSCLK:</b> SiTCP は復元クロックから作った SYSCLK で動くので、refclk が無いときや GTP をリセットしている間は Ethernet も止まり、TCP 接続は切れます(3章)。</li>
-  <li><b>要確認:SiTCP のクロック周波数パラメータ:</b> <code>Network.v</code> で <code>WRAP_SiTCP_GMII_XC7A_32K #(50)</code>(システムクロック 50 MHz)と指定していますが、実際の SYSCLK は 132 MHz です。SiTCP 内部の時間(タイムアウト、MDIO の速度など)が想定と変わる可能性があります。</li>
-  <li><b>要確認:RBCP:</b> <code>rbcp_rd</code> と <code>rbcp_ack</code> がどこからも駆動されていません。RBCP を使わない場合は 0 に固定するのが安全です。</li>
+  <li><b>RBCP レジスタ:</b> まだ読み出し系につながっておらず、リセットもかかりません。読み出しアドレスも一部ずれています(5.10 節)。</li>
 </ul>
 
 </body>

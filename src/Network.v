@@ -51,7 +51,7 @@ module Network(
     wire [15:0]     SiTCP_TCP_PORT;
     wire [15:0]     SiTCP_RBCP_PORT;
     
-    assign SiTCP_IP_ADDR[31:0] = 32'hc0_a8_0a_63;
+    assign SiTCP_IP_ADDR[31:0] = 32'hc0_a8_0a_11;
     
     assign SiTCP_TCP_PORT[15:0] = 16'd24;
     assign SiTCP_RBCP_PORT[15:0] = 16'd4660;
@@ -213,27 +213,27 @@ module Network(
     wire [7:0]      TCP_RX_DATA;
  
     WRAP_SiTCP_GMII_XC7A_32K
-   #(50) // = System clock frequency(MHz), integer only
+   #(132) // = System clock frequency(MHz), integer only
     SiTCP(
        .CLK            (SYSCLK          ),  // in  : System Clock >129MHz
        .RST            (RST              ),  // in  : System reset (Asynchronous)
-       .MY_MAC_ADDR    (                ),
-       .MY_IP_ADDR_out (   ),       
+       .MAC_SELECT     (6'd1                ),
        // Configuration parameters
-       .FORCE_DEFAULTn (1'b0          ),  // in  : Load default parameters       
+       //.FORCE_DEFAULTn (1'b0          ),  // in  : Load default parameters       
        .EXT_IP_ADDR    (SiTCP_IP_ADDR[31:0]  ),
        .EXT_TCP_PORT   (SiTCP_TCP_PORT[15:0] ),  // in  : TCP port[15:0]
        .EXT_RBCP_PORT  (SiTCP_RBCP_PORT[15:0]),  // in  : RBCP port[15:0]
        .PHY_ADDR       (5'b00001             ),  // in  : PHY-device MIF address[4:0]
+       .MY_MAC_ADDR (),
        // EEPROM
-       .EEPROM_CS      (          ),  // out : Chip select
-       .EEPROM_SK      (          ),  // out : Serial data clock
-       .EEPROM_DI      (          ),  // out : Serial write data
-       .EEPROM_DO      (1'b0         ),  // in  : Serial read data
-       .USR_REG_X3C    (                     ),  // out : Stored at 0xFFFF_FF3C
-       .USR_REG_X3D    (                     ),  // out : Stored at 0xFFFF_FF3D
-       .USR_REG_X3E    (                     ),  // out : Stored at 0xFFFF_FF3E
-       .USR_REG_X3F    (                     ),  // out : Stored at 0xFFFF_FF3F
+       //.EEPROM_CS      (          ),  // out : Chip select
+       //.EEPROM_SK      (          ),  // out : Serial data clock
+       //.EEPROM_DI      (          ),  // out : Serial write data
+       //.EEPROM_DO      (1'b0         ),  // in  : Serial read data
+       //.USR_REG_X3C    (                     ),  // out : Stored at 0xFFFF_FF3C
+       //.USR_REG_X3D    (                     ),  // out : Stored at 0xFFFF_FF3D
+       //.USR_REG_X3E    (                     ),  // out : Stored at 0xFFFF_FF3E
+       //.USR_REG_X3F    (                     ),  // out : Stored at 0xFFFF_FF3F
        // MII interface
        .GMII_RSTn      (ETH_RST              ),  // out : PHY reset
        .GMII_1000M     (1'b1           ),  // in  : GMII mode (0:MII, 1:GMII)

@@ -358,7 +358,6 @@ module EventDataGenerator(
     assign DATA_FIFO_SiTCP_rd_en = ~DATA_FIFO_SiTCP_empty & ~tcp_tx_full;
     
     wire [7:0] DATA_FIFO_SiTCP_dout;
-    wire [15:0] DATA_FIFO_SiTCP_data_count; 
     
     DATA_FIFO_SiTCP DATA_FIFO_SiTCP (
         .clk(SYSCLK),                // input wire clk
@@ -369,10 +368,9 @@ module EventDataGenerator(
         .dout(DATA_FIFO_SiTCP_dout),              // output wire [7 : 0] dout
         .full(),              // output wire full
         .empty(DATA_FIFO_SiTCP_empty),            // output wire empty
-        .data_count(DATA_FIFO_SiTCP_data_count[15:0])  // output wire [12 : 0] data_count
+        .prog_full(DATA_FIFO_SiTCP_almost_full)    // output wire prog_full : >= 131056 words (0x1FFF0)
     );
         
-    assign DATA_FIFO_SiTCP_almost_full = (DATA_FIFO_SiTCP_data_count[15:4] == 12'hFFF); //  almost full
 
     reg [1:0] DATA_FIFO_SiTCP_rd_en_old;
     reg [7:0] DATA_FIFO_SiTCP_dout_old;

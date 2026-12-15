@@ -112,6 +112,47 @@ module rx_cdr_top #(
         .SiTCP_IP_ADDR_OUT()
     );
 
+//*******************************************************************************
+//                               Control
+//*******************************************************************************        
+
+    wire        TX_cont_start;
+    wire [7:0]  num_ASD;
+    wire [2:0]  SSB_TX;
+    wire [2:0]  SSB_AC;
+    wire [2047:0] TX_data;
+    wire [6*8-1:0] SPI_write_data;
+
+    wire        SyncHeader_sel;
+
+    wire [9:0] Trigger_Delay;
+    wire [9:0] Window_Size;
+
+    Control Control(
+        .SYSCLK(SYSCLK),
+        .RST                (SYS_RST           ),  // in  : System reset (Asynchronous)
+        .RBCP_ACT           (rbcp_act                 ),  // in : RBCP active
+        .RBCP_ADDR          (rbcp_addr[31:0]          ),  // in : Address[31:0]
+        .RBCP_WD            (rbcp_wd[7:0]             ),  // in : Data[7:0]
+        .RBCP_WE            (rbcp_we                  ),  // in : Write enable
+        .RBCP_RE            (rbcp_re                  ),  // in : Read enable
+        .RBCP_ACK           (rbcp_ack                 ),  // out  : Access acknowledge
+        .RBCP_RD            (rbcp_rd[7:0]             ),  // out  : Read data[7:0]
+        .DataOn             (                   ),
+        .TX_cont_start      (TX_cont_start            ),
+        .num_ASD            (num_ASD[7:0]             ),
+        .SSB_TX             (SSB_TX[2:0]              ),
+        .SSB_AC             (SSB_AC[2:0]              ),
+        .TX_data            (TX_data[2047:0]           ),
+        .SPI_write_data     (SPI_write_data[6*8-1:0]  ),
+        .SyncHeader_sel     (SyncHeader_sel           ),
+        .AFE_RST            (AFE_RST                  ),
+        .TPIN               (TPIN                     ),
+        .Trigger_Delay      (Trigger_Delay            ),
+        .Window_Size        (Window_Size              )
+
+    );
+
 
 
     // ------------------------------------------------------------------
@@ -391,7 +432,6 @@ module rx_cdr_top #(
 //                               EventDataGenerator
 //*******************************************************************************      
     
-    //tmp
     wire DataOn;
     assign DataOn = 1;
 
